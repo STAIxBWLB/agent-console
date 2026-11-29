@@ -1,7 +1,7 @@
-import { randomBytes } from "node:crypto";
+import { createHash, randomBytes } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { dirname } from "node:path";
-import { BodyError, createPrincipalEndpoint, readBoundedJson, readBoundedText, readPrincipalAudit, PrincipalError, PRINCIPAL_INPUT_MAX } from "./principal.ts";
+import { BodyError, createPrincipalEndpoint, readBoundedJson, readBoundedText, readPrincipalAudit, PrincipalError } from "./principal.ts";
 import { PushStore, PushDispatcher } from "./push.ts";
 import { PushPoller } from "./push-poll.ts";
 import { SnapshotCache, snapshotMaxAge } from "./snapshot-cache.ts";
@@ -49,6 +49,7 @@ const SESSION_MS = 60 * 60_000;
 /** #65: a browser signed in to a bearer node at /login stays signed in this long. */
 const LOGIN_MS = 12 * 60 * 60_000;
 const CONFIRM_MS = 60_000;
+const ACTION_BODY_MAX = 4 * 1024 * 1024;
 // The process exits within 5 minutes of the last request: 4 min 55 s idle plus at most 5 s of provider close().
 const IDLE_MS = 5 * 60_000 - 5_000;
 const CALL_MS = 30_000;
@@ -157,7 +158,7 @@ export function startServer(options: ServerOptions) {
   const tickets = new Map<string, { expires: number }>();
   const sessions = new Map<string, { expires: number }>();
   const resources = new Map<string, { expires: number; principal: string; origin: string }>();
-  const confirms = new Map<string, { expires: number; session: string; tool: string; input: string; fingerprint: string }>();
+  const confirms = new Map<string, { expires: number; session: string; tool: string; inputHash: string; fingerprint: string }>();
   const errors: ConsoleError[] = [];
   let lastSeen = now();
   const pets = options.pets ?? [];
@@ -263,6 +264,8 @@ export function startServer(options: ServerOptions) {
     return new Response(new Uint8Array(result.bytes), { headers: { ...HEADERS, "X-Frame-Options": "SAMEORIGIN", "Content-Security-Policy": ASSET_CSP, "Content-Type": type, "Content-Disposition": disposition, "Content-Length": String(result.bytes.byteLength) } });
   }
 
+  const hashActionInput = (input: Record<string, unknown>): string => createHash("sha256").update(canonical(input)).digest("hex");
+
   async function action(entry: PluginEntry, session: string, input: Record<string, unknown>, meta: ActionMeta) {
     // #45: first, before any token lookup, so a replayed confirm token is neither honoured nor consumed.
     if (serve?.readOnly) return reject(403, "read-only node", { readOnly: true });
@@ -277,7 +280,7 @@ export function startServer(options: ServerOptions) {
       prune(confirms);
       const bound = typeof confirmToken === "string" ? confirms.get(confirmToken) : undefined;
       if (typeof confirmToken === "string") confirms.delete(confirmToken);
-      if (!bound || bound.session !== session || bound.tool !== (entry.ref ?? entry.tool) || bound.input !== canonical(rest)) {
+      if (!bound || bound.session !== session || bound.tool !== (entry.ref ?? entry.tool) || bound.inputHash !== hashActionInput(rest)) {
         return reject(409, "this preview expired or was already used; review it again", { stale: true });
       }
       request = { ...rest, confirmed: true, fingerprint: bound.fingerprint };
@@ -308,7 +311,7 @@ export function startServer(options: ServerOptions) {
       prune(confirms);
       cap(confirms);
       const token = secret();
-      confirms.set(token, { expires: now() + CONFIRM_MS, session, tool: entry.ref ?? entry.tool, input: canonical(rest), fingerprint: result.fingerprint });
+      confirms.set(token, { expires: now() + CONFIRM_MS, session, tool: entry.ref ?? entry.tool, inputHash: hashActionInput(rest), fingerprint: result.fingerprint });
       return json({ ...result, confirmToken: token, validMs: CONFIRM_MS, ...(confirmToken !== undefined ? { changed: true } : {}) });
     }
     return json(result);
@@ -446,14 +449,20 @@ export function startServer(options: ServerOptions) {
       const known = path === "/session" || path === "/tools" || path === "/ping" || path === "/audit" || (serve && ["/push/key", "/push/status", "/push/subscribe", "/push/unsubscribe"].includes(path)) || (plugin && (plugin[2] === "snapshot" || plugin[2] === "revision" || plugin[2] === "action"));
       if (!known) return reject(404, "not found");
       if (path !== "/session" && !live) return reject(401, "session expired or missing; run acon ui");
+      const isPluginAction = plugin?.[2] === "action";
       let input: Record<string, unknown>;
       try {
-        const value = await readBoundedJson(req, 32 * 1024);
+        const value = await readBoundedJson(req, isPluginAction ? ACTION_BODY_MAX : 32 * 1024);
         if (!value || typeof value !== "object" || Array.isArray(value)) return reject(400, "JSON object required");
         input = value as Record<string, unknown>;
       } catch (error) {
         const status = error instanceof BodyError ? error.status : 400;
-        return reject(status, status === 413 ? "console JSON body exceeds 32 KiB; send a smaller console request" : "console JSON body is missing, invalid or incomplete; send a complete finite JSON object to this console route");
+        if (status === 413) {
+          return reject(413, isPluginAction
+            ? "console action body exceeds 4 MiB; send a smaller action request"
+            : "console JSON body exceeds 32 KiB; send a smaller console request");
+        }
+        return reject(status, "console JSON body is missing, invalid or incomplete; send a complete finite JSON object to this console route");
       }
       // Every accepted body has a canonical form; this refuses numbers like 1e400 that would collide with null.
       try { canonical(input); } catch { return reject(400, "numbers must be finite"); }
@@ -515,7 +524,7 @@ export function startServer(options: ServerOptions) {
   const server = Bun.serve({
     hostname: serve ? serve.hostname.replace(/^\[(.*)\]$/, "$1") : "127.0.0.1",
     port: serve?.port ?? 0,
-    maxRequestBodySize: PRINCIPAL_INPUT_MAX,
+    // Keep Bun's transport ceiling above the route limits so the authenticated readers can report their own 413s.
     idleTimeout: 60,
     async fetch(req): Promise<Response> {
       let response: Response;

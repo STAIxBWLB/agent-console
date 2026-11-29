@@ -1,5 +1,6 @@
 import { afterEach, describe, expect, test } from "bun:test";
-import { startServer } from "../src/server.ts";
+import { request as httpRequest } from "node:http";
+import { startServer, type ServerOptions } from "../src/server.ts";
 import type { PluginEntry } from "../src/plugins.ts";
 import { createDemoPlugin } from "./fixtures/demo-plugin.ts";
 import { createPrincipalPlugin } from "./fixtures/principal-plugin.ts";
@@ -9,7 +10,7 @@ type Server = ReturnType<typeof startServer>;
 const running: Server[] = [];
 afterEach(async () => { while (running.length) await running.pop()!.stop(); });
 
-async function boot(opts: { now?: () => number; idleMs?: number; onIdle?: () => void; throwOn?: string; hangClose?: boolean; throwClose?: boolean } = {}) {
+async function boot(opts: { now?: () => number; idleMs?: number; onIdle?: () => void; throwOn?: string; hangClose?: boolean; throwClose?: boolean; serve?: ServerOptions["serve"] } = {}) {
   const plugin = createDemoPlugin();
   const provider = await plugin.open({ home: "/tmp", log: () => {} });
   if (opts.throwOn) provider.snapshot = async () => { throw new Error(opts.throwOn); };
@@ -150,6 +151,85 @@ describe("snapshot", () => {
 });
 
 describe("actions and confirm tokens", () => {
+  test.each([3, 4])("dispatches a %i MiB JSON action on a live session", async (mib) => {
+    const { server, plugin } = await boot();
+    const cookie = await login(server);
+    const action = { action: "accept", id: "n1", data: "" };
+    action.data = "x".repeat(mib * 1024 * 1024 - JSON.stringify(action).length);
+    const res = await post(server, "/p/demo/action", action, cookie);
+    expect(res.status).toBe(200);
+    expect(await res.json()).toMatchObject({ ok: true, undo: { action: "restore", id: "n1" } });
+    expect(plugin.calls[0]?.data).toBe(action.data);
+  });
+
+  test("refuses oversized action Content-Length before receiving any body bytes", async () => {
+    const { server, plugin } = await boot();
+    const cookie = await login(server);
+    const response = await new Promise<{ status?: number; body: string }>((resolve, reject) => {
+      const req = httpRequest(`${server.origin}/p/demo/action`, {
+        method: "POST",
+        headers: { Origin: server.origin, Cookie: cookie, "Content-Type": "application/json", "Content-Length": 4 * 1024 * 1024 + 1 },
+        signal: AbortSignal.timeout(2_000),
+      }, (res) => {
+        let body = "";
+        res.setEncoding("utf8");
+        res.on("data", (chunk) => { body += chunk; });
+        res.on("error", reject);
+        res.on("end", () => {
+          resolve({ status: res.statusCode, body });
+          req.destroy();
+        });
+      });
+      req.on("error", reject);
+      req.flushHeaders();
+    });
+    expect(response.status).toBe(413);
+    expect(JSON.parse(response.body)).toMatchObject({ error: expect.stringContaining("4 MiB") });
+    expect(plugin.calls).toHaveLength(0);
+  });
+
+  test("all other console JSON routes keep the 32 KiB limit", async () => {
+    const { server: local } = await boot();
+    const cookie = await login(local);
+    const { server } = await boot({
+      serve: { hostname: "127.0.0.1", port: 0, origins: [], hosts: [], mode: "loopback", authenticate: async () => "fixture" },
+    });
+    const oversized = { data: "x".repeat(32 * 1024) };
+    const audit = await post(local, "/audit", oversized, cookie);
+    expect(audit.status).toBe(413);
+    expect(await audit.json()).toMatchObject({ error: expect.stringContaining("32 KiB") });
+    const paths = ["/session", "/tools", "/ping", "/push/key", "/push/status",
+      "/push/subscribe", "/push/unsubscribe", "/p/demo/snapshot", "/p/demo/revision"];
+    for (const path of paths) {
+      const res = await post(server, path, oversized);
+      expect(res.status).toBe(413);
+      expect(await res.json()).toMatchObject({ error: expect.stringContaining("32 KiB") });
+    }
+  });
+
+  test("large confirmation inputs bind canonically and reject changes", async () => {
+    const { server, plugin } = await boot();
+    const cookie = await login(server);
+    const input = { action: "delete", id: "n1", data: "x".repeat(64 * 1024) };
+    const preview = async () => {
+      const res = await post(server, "/p/demo/action", input, cookie);
+      expect(res.status).toBe(200);
+      const body = await res.json() as { needsConfirm: boolean; confirmToken: string };
+      expect(body.needsConfirm).toBe(true);
+      return body.confirmToken;
+    };
+
+    const changed = await post(server, "/p/demo/action", { ...input, data: input.data + "x", confirmToken: await preview() }, cookie);
+    expect(changed.status).toBe(409);
+    expect(await changed.json()).toMatchObject({ stale: true });
+    expect(plugin.calls.filter((call) => call.confirmed)).toHaveLength(0);
+
+    const confirmed = await post(server, "/p/demo/action", { data: input.data, id: input.id, action: input.action, confirmToken: await preview() }, cookie);
+    expect(confirmed.status).toBe(200);
+    expect(await confirmed.json()).toMatchObject({ ok: true });
+    expect(plugin.calls.filter((call) => call.confirmed)).toHaveLength(1);
+  });
+
   test("reversible actions run directly and return undo", async () => {
     const { server } = await boot();
     const cookie = await login(server);
