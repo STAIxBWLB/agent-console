@@ -162,13 +162,16 @@ describe("actions and confirm tokens", () => {
     expect(plugin.calls[0]?.data).toBe(action.data);
   });
 
-  test("refuses oversized action Content-Length before receiving any body bytes", async () => {
+  test.each([
+    { limit: "route", length: 4 * 1024 * 1024 + 1 },
+    { limit: "transport", length: 4 * 1024 * 1024 + 64 * 1024 + 1 },
+  ])("refuses action Content-Length above the $limit limit before receiving any body bytes", async ({ limit, length }) => {
     const { server, plugin } = await boot();
     const cookie = await login(server);
     const response = await new Promise<{ status?: number; body: string }>((resolve, reject) => {
       const req = httpRequest(`${server.origin}/p/demo/action`, {
         method: "POST",
-        headers: { Origin: server.origin, Cookie: cookie, "Content-Type": "application/json", "Content-Length": 4 * 1024 * 1024 + 1 },
+        headers: { Origin: server.origin, Cookie: cookie, "Content-Type": "application/json", "Content-Length": length },
         signal: AbortSignal.timeout(2_000),
       }, (res) => {
         let body = "";
@@ -184,7 +187,11 @@ describe("actions and confirm tokens", () => {
       req.flushHeaders();
     });
     expect(response.status).toBe(413);
-    expect(JSON.parse(response.body)).toMatchObject({ error: expect.stringContaining("4 MiB") });
+    if (limit === "route") {
+      expect(JSON.parse(response.body)).toMatchObject({ error: expect.stringContaining("4 MiB") });
+    } else {
+      expect(response.body).toBe("");
+    }
     expect(plugin.calls).toHaveLength(0);
   });
 

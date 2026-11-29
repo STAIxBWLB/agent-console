@@ -524,7 +524,8 @@ export function startServer(options: ServerOptions) {
   const server = Bun.serve({
     hostname: serve ? serve.hostname.replace(/^\[(.*)\]$/, "$1") : "127.0.0.1",
     port: serve?.port ?? 0,
-    // Keep Bun's transport ceiling above the route limits so the authenticated readers can report their own 413s.
+    // Leave room above the action limit for the route reader's own 413 diagnostic.
+    maxRequestBodySize: ACTION_BODY_MAX + 64 * 1024,
     idleTimeout: 60,
     async fetch(req): Promise<Response> {
       let response: Response;
