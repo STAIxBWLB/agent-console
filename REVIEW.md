@@ -1,7 +1,7 @@
 # Review
 
 - Compare the complete diff with the linked issue's acceptance criteria and its out-of-scope list.
-- Session: single-use 60 s tickets, HttpOnly SameSite=Strict cookie, exact Host and Origin match, POST JSON data routes, 32 KB bodies, CSP without inline code or remote origins.
+- Session: single-use 60 s tickets, HttpOnly SameSite=Strict cookie, exact Host and Origin match, POST JSON data routes, 32 KiB console bodies and 4 MiB plugin action bodies, CSP without inline code or remote origins.
 - Plugins: manifests are hash-checked before import, stale or invalid ones are listed and not loaded, the plugin directory and manifests must not be writable by others, one failing plugin never blocks the others.
 - Confirm: tokens are single use, expire after 60 s and are bound to session, tool and canonical input; the page cannot send `confirmed` or `fingerprint`; drift returns a fresh preview instead of writing.
 - Errors: content areas show one-line summaries; provider exception text reaches System and the terminal only.

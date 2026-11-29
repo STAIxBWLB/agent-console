@@ -251,7 +251,7 @@ describe("principal registry and bearer transport", () => {
     await expect(readBoundedJson(request, PRINCIPAL_INPUT_MAX)).rejects.toThrow("exceeds");
     const chunked = await fetch(`${f.server.origin}/principal/mcp`, { method: "POST", headers: { Authorization: `Bearer ${TOKEN}`, "Content-Type": "application/json", Accept: "application/json, text/event-stream" }, body: new ReadableStream({ start(c) { c.enqueue(new TextEncoder().encode(JSON.stringify({ jsonrpc: "2.0", id: 1, method: "tools/call", params: { name: "principal-demo.status", arguments: { text: huge } } }))); c.close(); } }) });
     expect(chunked.status).toBe(413);
-    const consoleResponse = await fetch(`${f.server.origin}/p/principal-demo/action`, { method: "POST", headers: { Origin: ORIGIN, Authorization: `Bearer ${PERSON}`, "Content-Type": "application/json" }, body: JSON.stringify({ action: "status", text: "x".repeat(33 * 1024) }) });
+    const consoleResponse = await fetch(`${f.server.origin}/ping`, { method: "POST", headers: { Origin: ORIGIN, Authorization: `Bearer ${PERSON}`, "Content-Type": "application/json" }, body: JSON.stringify({ text: "x".repeat(33 * 1024) }) });
     expect(consoleResponse.status).toBe(413);
     const loginBody = await fetch(`${f.server.origin}/login`, { method: "POST", headers: { Origin: ORIGIN, "Content-Type": "application/x-www-form-urlencoded" }, body: "token=" + "x".repeat(33 * 1024) });
     expect(loginBody.status).toBe(413);
