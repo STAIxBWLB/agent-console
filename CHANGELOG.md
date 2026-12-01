@@ -2,6 +2,8 @@
 
 ## [Unreleased]
 
+## [0.3.0] - 2026-12-01
+
 ### Changed
 
 - Pin `@staix/cli-output` to 0.1.4 and exercise the published legacy wrapping and table formatting fixtures.
@@ -30,7 +32,7 @@
 
 - Routes (N-1): 0.2.0 clients can send existing action requests to 0.3.x. Action bodies over 32 KiB require a console with the larger limit.
 
-- 0.3.x N-1 targets 0.2.0, the latest published 0.2.x patch. Plugin API: API 1 read and revision declarations and inbox push opt-in are optional and additive; 0.2.0 ignores it and refuses undeclared read snapshots. Routes: existing console and principal routes remain compatible; serve-only push routes are additive, read ids and the revision route are console-only and require their declarations. Manifest files: existing unversioned and versioned registrations remain compatible, and older consoles ignore the new optional manifest fields. CI runs the published 0.2.0 conformance kit and a directional type bridge, alongside the existing 0.1.8 checks. The optional Space card `refs` field is additive; 0.2.0 drops it. The `pages` review document and `page` anchor selector are additive; 0.2.0's `ui.review` refuses a `pages` document, so plugins that target 0.2.0 must keep a text, prose or diff fallback. The optional `host.worker` and same-origin worker route are additive; 0.2.0 has no `host.worker`, so panels must feature-detect it and provide a main-thread fallback. CLI runtime: 0.3.x requires Bun 1.4.4 or newer; 0.2.0 allowed 1.4.2, so upgrade Bun before running the new release.
+- 0.3.x N-1 targets 0.2.0, the latest published 0.2.x patch. Plugin API: API 1 read and revision declarations and inbox push opt-in are optional and additive; 0.2.0 ignores it and refuses undeclared read snapshots. Routes: existing console and principal routes remain compatible; serve-only push routes are additive, read ids and the revision route are console-only and require their declarations. Manifest files: existing unversioned and versioned registrations remain compatible, and older consoles ignore the new optional manifest fields. CI runs the published 0.2.0 conformance kit and a directional type bridge, alongside the existing 0.1.8 checks. The optional Space card `refs` field is additive; 0.2.0 drops it. The Space `activity` mark kind is additive; the 0.2.0 server drops it from actor marks, and the 0.2.0 conformance kit rejects it, so producers that target 0.2.0 must omit it. The `pages` review document and `page` anchor selector are additive; 0.2.0's `ui.review` refuses a `pages` document, so plugins that target 0.2.0 must keep a text, prose or diff fallback. The optional `host.worker` and same-origin worker route are additive; 0.2.0 has no `host.worker`, so panels must feature-detect it and provide a main-thread fallback. CLI runtime: 0.3.x requires Bun 1.4.4 or newer; 0.2.0 allowed 1.4.2, so upgrade Bun before running the new release.
 
 ### Added
 

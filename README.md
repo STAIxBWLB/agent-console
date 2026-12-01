@@ -5,7 +5,7 @@
 Status: H0 (`acon ui`, local mode) and H1 (`acon serve`, an authenticated resident node). agent-hub, agent-mem, vault-mem and agent-research register their plugins (table below); a fixture plugin in `test/fixtures/` shows the contract. H2 (`acon build --static`) serves a credential-free shell over independently authenticated H1 nodes.
 
 <!-- facts:package -->
-- Package `@staix/agent-console` 0.2.0, command `acon`. Install: `bun add -g @staix/agent-console`.
+- Package `@staix/agent-console` 0.3.0, command `acon`. Install: `bun add -g @staix/agent-console`.
 - Requires Bun >=1.4.4 (`engines.bun`).
 - Library exports: `@staix/agent-console` (`src/contract.ts`), `@staix/agent-console/contract` (`src/contract.ts`), `@staix/agent-console/conformance` (`src/conformance.ts`), `@staix/agent-console/visual-cases` (`src/visual-cases.ts`).
 - Plugin contract api: 1.
@@ -491,7 +491,7 @@ registerConsoleConformance(plugin, { destructive: [{ action: "delete", id: "x" }
 
 ## Vendored browser assets
 
-The published package pins `@staix/cli-output` 0.1.3 as its sole runtime dependency for the CLI. Other `src/` imports remain builtins (`node:`, `bun:`, `bun`) and relative files. Third-party browser assets may ship in `shell/vendor/` under these conditions:
+The published package pins `@staix/cli-output` 0.1.4 as its sole runtime dependency for the CLI. Other `src/` imports remain builtins (`node:`, `bun:`, `bun`) and relative files. Third-party browser assets may ship in `shell/vendor/` under these conditions:
 
 - The source package is an exact `devDependencies` pin in `package.json`, never a runtime dependency.
 - `scripts/vendor-<name>.ts` deterministically copies only the files the shell uses.
