@@ -233,9 +233,13 @@ export function manifestProblems(manifest: unknown, tool?: string): string[] {
     }
   }
   if (m.pollMs !== undefined && (typeof m.pollMs !== "number" || !Number.isFinite(m.pollMs) || m.pollMs <= 0)) out.push("manifest.pollMs must be a positive number");
-  for (const key of ["inboxMaxAgeMs", "spaceMaxAgeMs"] as const) {
+  for (const key of ["inboxMaxAgeMs", "spaceMaxAgeMs", "queuesMaxAgeMs"] as const) {
     const value = m.capabilities?.[key];
     if (value !== undefined && !validMaxAge(value)) out.push(`capabilities.${key} must be a finite number from 0 to 60000 ms`);
+  }
+  if (m.capabilities?.queues !== undefined && typeof m.capabilities.queues !== "boolean") out.push("capabilities.queues must be a boolean; set it to true to enable queue snapshots");
+  if (m.capabilities?.queues === true && Array.isArray(m.panels) && m.panels.some((panel) => panel?.id === "queues")) {
+    out.push("panel id queues conflicts with capabilities.queues; rename the navigation panel");
   }
   const reads = m.capabilities?.reads;
   if (reads !== undefined) {
@@ -245,6 +249,7 @@ export function manifestProblems(manifest: unknown, tool?: string): string[] {
       for (const id of reads) {
         if (typeof id !== "string" || !PANEL_ID.test(id)) out.push(`capabilities.reads id ${JSON.stringify(String(id))} must match ^[a-z][a-z0-9-]{0,31}$; rename it`);
         else if (["inbox", "search", "space"].includes(id)) out.push(`capabilities.reads id ${JSON.stringify(id)} is reserved (inbox, search, space); choose another id`);
+        else if (id === "queues" && m.capabilities?.queues === true) out.push("capabilities.reads id queues conflicts with capabilities.queues; remove it from reads");
         else if (ids.has(id)) out.push(`capabilities.reads id ${JSON.stringify(id)} is duplicated; remove the duplicate`);
         else if (Array.isArray(m.panels) && m.panels.some((panel) => panel?.id === id)) out.push(`capabilities.reads id ${JSON.stringify(id)} is also a panel id; rename the read or the panel`);
         else ids.add(id);
@@ -318,11 +323,13 @@ export function principalToolProblems(tools: unknown, pluginId: string): string[
 /** Panels declared either explicitly or by the console's reserved panel capabilities. */
 function declaresPrincipalPanel(manifest: ConsolePanelManifest, panel: unknown): boolean {
   const caps = manifest.capabilities;
+  if (panel === "queues" && caps?.queues === true) return false;
   return Boolean(manifest.panels.some((p) => p.id === panel) || (panel === "inbox" && caps?.inbox) || (panel === "search" && caps?.search) || (panel === "space" && caps?.space === true));
 }
 
-/** Console snapshots also accept explicitly declared non-navigation read ids. */
+/** Console snapshots also accept non-navigation reads, including the opt-in queues catalog. */
 export function declaresPanel(manifest: ConsolePanelManifest, panel: unknown): boolean {
+  if (panel === "queues" && manifest.capabilities?.queues === true) return true;
   return declaresPrincipalPanel(manifest, panel) || (typeof panel === "string" && manifest.capabilities?.reads?.includes(panel) === true);
 }
 
