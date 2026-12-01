@@ -1,0 +1,25 @@
+{
+  "actors": [
+    {
+      "id": "working",
+      "name": "Working peer",
+      "state": "working",
+      "marks": [
+        { "kind": "approval", "text": "Approval pending" },
+        { "kind": "inbox", "text": "2 inbox" },
+        { "kind": "paused", "text": "Quota paused" },
+        { "kind": "mode", "text": "Review" }
+      ],
+      "link": { "panel": "team" }
+    },
+    {
+      "id": "idle",
+      "name": "Idle peer",
+      "state": "idle",
+      "link": { "panel": "team" }
+    }
+  ],
+  "zones": [],
+  "cards": [],
+  "links": []
+}

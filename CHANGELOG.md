@@ -34,6 +34,8 @@
 
 ### Added
 
+- Add the Space actor `activity` mark with eight fixed values and show it on Team actor rows. This is additive to contract API 1 (#146).
+
 - Add a `pages` document type to `ui.review`: page images from plugin assets, region comments by pointer drag and whole-page comments by keyboard, anchored as `{kind: "page", page, rect?}` with normalized coordinates. Show threads on missing pages in the unplaced strip, cap at 100 pages with a notice, and add `reviewDocProblems`, the `reviewDocs` conformance option and shared page-anchor cases (#115).
 
 - Add `host.worker()` and a same-origin module worker shim with pinned panel assets, restricted CSP and transferable message support (#119).

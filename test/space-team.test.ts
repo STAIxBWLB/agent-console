@@ -87,6 +87,16 @@ test("Team is default, shows attention/roles/task/badges and collapsed resting a
   expect(h.root.querySelector("details[data-group-id]")?.open).toBe(false);
   const before=h.writes;h.renderer.update({...h.model,sampledAt:2});expect(h.writes).toBe(before);
 });
+test("Team shows activity as visible text on the actor tile", () => {
+  const h = harness();
+  const actor = h.model.actors.find((actor: { id: string }) => actor.id === "demo:one");
+  actor.marks.push({ kind: "activity", text: "files" });
+  h.renderer.setRoute({});
+  h.renderer.update(h.model);
+  const tile = h.root.querySelector('.space-team-tile[data-space-actor="demo:one"]');
+  expect(tile?.querySelectorAll(".space-team-badge").map((badge) => badge.textContent)).toContain("Activity: files");
+});
+
 test("actor detail resolves exact actor/card/partners and closes with focus restoration",()=>{
   const h=harness();h.renderer.setRoute({});h.renderer.update(h.model);
   const actor=h.root.querySelector('[data-space-actor="demo:one"]')!;actor.focus();actor.onclick?.({currentTarget:actor});expect(h.nav.at(-1).actor).toBe("demo:one");

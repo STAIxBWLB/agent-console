@@ -1,9 +1,12 @@
-import type { SpaceCardRef, SpaceScene } from "./contract.ts";
+import { SPACE_ACTIVITY_VALUES, type SpaceCardRef, type SpaceMark, type SpaceScene } from "./contract.ts";
 
 import { PUBLIC_CAPS, SPACE_CAPS } from "./public.ts";
 export { SPACE_CAPS } from "./public.ts";
 const STATES = ["idle", "working", "waiting", "blocked", "away"];
-const MARKS = ["approval", "inbox", "paused", "mode"];
+const LEGACY_MARKS = ["approval", "inbox", "paused", "mode"] as const;
+const MARKS = [...LEGACY_MARKS, "activity"];
+const isActivityText = (value: unknown): value is (typeof SPACE_ACTIVITY_VALUES)[number] =>
+  SPACE_ACTIVITY_VALUES.some((activity) => activity === value);
 const KINDS = ["queue", "work", "review", "done"];
 const LINKS = ["message", "overlap", "conflict", "cohort"];
 const TONES = ["ok", "warn", "err", "neutral"];
@@ -78,7 +81,10 @@ export function spaceSceneProblems(value: unknown): string[] {
           else v.marks.forEach((m: unknown, j: number) => {
             const at = `${path}.marks[${j}]`;
             if (!object(m)) { out.push(`${at} must be an object`); return; }
-            fields(m, ["kind", "text"], at); choice(m, "kind", MARKS, at); required(m, "text", at);
+            fields(m, ["kind", "text"], at); choice(m, "kind", MARKS, at);
+            if (m.kind === "activity") {
+              if (!isActivityText(m.text)) out.push(`${at}.text must be ${SPACE_ACTIVITY_VALUES.join(" | ")}`);
+            } else required(m, "text", at);
           });
         }
       } else if (key === "zones") {
@@ -126,6 +132,11 @@ export function sanitizeSpaceScene(value: unknown): { scene: SpaceScene; dropped
     return kept.length ? kept : undefined;
   };
   const s = (v: unknown) => typeof v === "string" ? v.slice(0, PUBLIC_CAPS.text) : "";
+  const marks = (items: unknown[]): SpaceMark[] => items.filter(object).flatMap((mark): SpaceMark[] => {
+    if (mark.kind === "activity") return isActivityText(mark.text) ? [{ kind: "activity", text: mark.text }] : [];
+    const kind = LEGACY_MARKS.find((kind) => kind === mark.kind);
+    return kind && typeof mark.text === "string" ? [{ kind, text: s(mark.text) }] : [];
+  });
   const route = (v: unknown): { panel: string; params?: Record<string, string> } => {
     const l = object(v) ? v : {};
     const params = object(l.params) ? Object.fromEntries(Object.entries(l.params).filter(([k, x]) => text(k) && typeof x === "string" && x.length <= PUBLIC_CAPS.text).map(([k, x]) => [k, x as string])) : undefined;
@@ -163,7 +174,7 @@ export function sanitizeSpaceScene(value: unknown): { scene: SpaceScene; dropped
       ...(group(a.group) ? { group: group(a.group) } : {}),
       ...(Array.isArray(a.roles) && a.roles.length <= ROLE_COUNT_CAP && a.roles.every((r) => text(r) && r.length <= ROLE_TEXT_CAP) ? { roles: a.roles.slice() as string[] } : {}),
       ...(typeof a.since === "string" && ISO_TIME.test(a.since) && !Number.isNaN(Date.parse(a.since)) ? { since: a.since } : {}),
-      ...(Array.isArray(a.marks) ? { marks: a.marks.filter(object).filter((m) => MARKS.includes(m.kind as string) && typeof m.text === "string").map((m) => ({ kind: m.kind as "approval" | "inbox" | "paused" | "mode", text: s(m.text) })) } : {}), link: route(a.link) })),
+      ...(Array.isArray(a.marks) ? { marks: marks(a.marks) } : {}), link: route(a.link) })),
     zones: zones.map((z) => ({ id: s(z.id), title: s(z.title), ...(group(z.group) ? { group: group(z.group) } : {}), ...(KINDS.includes(z.kind as string) ? { kind: z.kind as "queue" | "work" | "review" | "done" } : {}), count: z.count as number })),
     cards: keptCards.map((c) => ({ id: s(c.id), title: s(c.title), zone: s(c.zone), ...(group(c.group) ? { group: group(c.group) } : {}), ...(text(c.owner) && actorIds.has(c.owner) ? { owner: c.owner } : {}), ...(TONES.includes(c.tone as string) ? { tone: c.tone as "ok" | "warn" | "err" | "neutral" } : {}), ...((r) => r ? { refs: r } : {})(refs(c.refs)), link: route(c.link) })),
     links: links.slice(0, SPACE_CAPS.links).map((l) => ({ kind: l.kind as "message" | "overlap" | "conflict" | "cohort", from: s(l.from), to: s(l.to), ...(typeof l.label === "string" ? { label: s(l.label) } : {}), ...(typeof l.at === "string" && !Number.isNaN(Date.parse(l.at)) ? { at: s(l.at) } : {}) })),
