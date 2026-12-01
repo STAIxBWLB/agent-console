@@ -133,6 +133,10 @@ export async function runSpaceBoard({ browser, ticket, report, output }) {
       report.spaceBoard.push({ width, theme, textPercent, unchangedWrites: writes, ...done, ...navigation });
     } catch (error) {
       report.findings.push({ kind: "space-board", width, theme, textPercent, detail: error.message });
-    } finally { await context.close(); }
+    } finally {
+      // A panel poll can still be reading the intercepted response after navigation.
+      await page.unrouteAll({ behavior: "wait" });
+      await context.close();
+    }
   }
 }

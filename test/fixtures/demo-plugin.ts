@@ -1,6 +1,6 @@
 import { createHash } from "node:crypto";
 import { deflateSync } from "node:zlib";
-import type { ActionResult, ConsoleHost, ConsolePlugin, InboxItem, ReviewDoc, ReviewThread, TableColumn } from "../../src/contract.ts";
+import type { ActionResult, ConsoleHost, ConsolePlugin, InboxItem, QueueItem, ReviewDoc, ReviewThread, TableColumn } from "../../src/contract.ts";
 
 /** Test fixture: an in-memory tool with an inbox, search, a reversible verb and a destructive verb. */
 interface Note { id: string; title: string; status: "open" | "accepted" | "rejected"; waited: number }
@@ -153,7 +153,7 @@ const REVIEW_THREADS: ReviewThread[] = [
   { id: "p3", author: "codex", at: "2026-11-02T01:30:00Z", body: "The removed backup slide still had a typo.", anchor: { path: "slides/deck.tex", selectors: [{ kind: "page", page: 7 }] } },
 ];
 
-export function createDemoPlugin(tool = "demo"): ConsolePlugin & { calls: Record<string, unknown>[] } {
+export function createDemoPlugin(tool = "demo", { queues = false } = {}): ConsolePlugin & { calls: Record<string, unknown>[] } {
   const calls: Record<string, unknown>[] = [];
   const comments: ReviewThread[] = [];
   const notes: Note[] = [
@@ -164,6 +164,14 @@ export function createDemoPlugin(tool = "demo"): ConsolePlugin & { calls: Record
   const fp = (id: string) => createHash("sha256").update(JSON.stringify(notes.find((n) => n.id === id) ?? null)).digest("hex");
   const opened = Date.now();
   const at = (minutes: number) => new Date(opened - minutes * 60_000).toISOString();
+  const labels = new Set<string>();
+  const queueItems: QueueItem[] = ["Screen the first abstract", "Review the second abstract", "Screen the third abstract"].map((title, i) => ({
+    id: `fixture-${i + 1}`, title, at: at(0), summary: "Fixture evidence for a labeling decision.",
+    ...(i === 1 ? { reviewDoc: REVIEW_DRAFT } : { sections: [{ title: "Evidence", body: "A sample abstract with enough context to make a decision.", open: true }] }),
+    form: { questions: [{ id: "screen", prompt: "Does this abstract meet the inclusion criteria?",
+      options: [{ id: "include", label: "Include" }, { id: "exclude", label: "Exclude" }], other: { label: "Explain an exception" } }] },
+    submitAction: "queue-label",
+  }));
   const groups: Record<string, InboxItem["group"]> = { n1: "decision", n2: "candidate", n3: "alert" };
   const item = (n: Note): InboxItem => ({
     id: n.id,
@@ -192,7 +200,7 @@ export function createDemoPlugin(tool = "demo"): ConsolePlugin & { calls: Record
         { id: "reopen-n1", title: "Reopen the first note", hint: "restore n1", action: "restore", input: { id: "n1" } },
         { id: "delete-n3", title: "Delete the stale lint note", action: "delete", input: { id: "n3" } },
       ],
-      capabilities: { actions: ["accept", "reject", "restore", "delete", "comment"], confirm: true, inbox: true, search: true, space: true },
+      capabilities: { actions: ["accept", "reject", "restore", "delete", "comment", ...(queues ? ["queue-label", "queue-undo"] : [])], confirm: true, inbox: true, search: true, space: true, ...(queues ? { queues: true } : {}) },
     },
     async open() {
       return {
@@ -202,6 +210,14 @@ export function createDemoPlugin(tool = "demo"): ConsolePlugin & { calls: Record
           return file ? { ...file, bytes: new Uint8Array(file.bytes) } : null;
         },
         async snapshot(input) {
+          if (input.panel === "queues" && queues) {
+            const pending = queueItems.filter((item) => !labels.has(item.id));
+            const catalog = [{ id: "abstracts", title: "Abstract screening", total: queueItems.length, remaining: pending.length }];
+            if (input.queueId !== "abstracts") return { queues: catalog };
+            const start = input.cursor === undefined ? 0 : pending.findIndex((item) => item.id === input.cursor);
+            const items = start < 0 ? [] : pending.slice(start, start + 2);
+            return { queues: catalog, active: { queueId: "abstracts", items, nextCursor: start < 0 ? undefined : pending[start + 2]?.id } };
+          }
           if (input.panel === "space") {
             const cards = notes.map((n) => ({ id: n.id, title: n.title, zone: n.status !== "open" ? "done" : n.id === "n1" ? "work" : n.id === "n2" ? "review" : "queue", owner: n.id === "n1" ? "claude" : n.id === "n2" ? "codex" : "local", group: n.id === "n2" ? "review" : "delivery", link: { panel: "notes", params: { id: n.id } } }));
             return { scene: {
@@ -227,6 +243,15 @@ export function createDemoPlugin(tool = "demo"): ConsolePlugin & { calls: Record
         },
         async action(input): Promise<ActionResult> {
           calls.push(input);
+          if (queues && input.queueId === "abstracts" && typeof input.id === "string" && queueItems.some((item) => item.id === input.id)) {
+            if (input.action === "queue-label") {
+              const answers = input.answers as { screen?: { selected?: string[] } } | undefined;
+              if (!answers?.screen?.selected?.includes("include")) return { ok: false, error: "Fixture label was refused. Choose Include to continue." };
+              labels.add(input.id);
+              return { ok: true, undo: { action: "queue-undo", queueId: "abstracts", id: input.id } };
+            }
+            if (input.action === "queue-undo") { labels.delete(input.id); return { ok: true }; }
+          }
           const note = notes.find((n) => n.id === input.id);
           if (input.action === "accept" || input.action === "reject" || input.action === "restore") {
             if (!note) return { ok: false, error: "no such item" };

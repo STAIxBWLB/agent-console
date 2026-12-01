@@ -10,6 +10,8 @@
 
 - Add bounded annotation queue snapshots and conformance checks to contract API 1. Label submissions use the existing authenticated action route (#147 T1).
 
+- Add the Queues view for batch labeling with evidence, keyboard controls, progress, session skips and plugin-provided undo (#147 T2).
+
 ### Compatibility
 
 - 0.4.x N-1 targets 0.3.0. Plugin API: existing plugins retain their snapshot and action behavior. 0.3.0 does not advertise `queues.v1`. Routes: queue snapshots opt into the existing console snapshot route; action and principal routes retain their previous behavior. Manifest files: `capabilities.queues` and `queuesMaxAgeMs` are optional and ignored by 0.3.0.

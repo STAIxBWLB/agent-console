@@ -809,3 +809,24 @@ main:has(> #view-space[data-space-section="room"]:not([hidden])) { display: flex
 .audit-filters, .audit-actions { display: flex; flex-wrap: wrap; align-items: end; gap: var(--acon-space-3); margin: var(--acon-space-4) 0; }
 .audit-filters label { display: flex; flex-direction: column; gap: var(--acon-space-1); }
 .audit-filters input { min-height: 44px; max-width: 100%; padding: 0 var(--acon-space-2); border: 1px solid var(--acon-line-control); border-radius: var(--acon-radius-2); background: var(--acon-surface); color: var(--acon-text); font: inherit; }
+
+/* Queues */
+.queue-picker, .queue-navigation { display: flex; flex-wrap: wrap; align-items: center; gap: .5rem; }
+.queue-selector { flex: 1 1 20rem; min-width: 0; overflow-wrap: anywhere; }
+.queue-selector summary { background: var(--acon-surface); border: 1px solid var(--acon-line-control); border-radius: .4rem; padding: .4rem; cursor: pointer; }
+.queue-selector:not([open]) > ul { display: none; }
+.queue-selector ul { list-style: none; padding: 0; margin-block: .35rem; }
+.queue-selector li + li { margin-block-start: .35rem; }
+.queue-selector summary, .queue-picker .btn, .queue-navigation .btn, .queue-form .btn, .queue-form .answer-opt { min-height: 44px; }
+.queue-progress { margin-block: .75rem; display: flex; flex-wrap: wrap; gap: .5rem; align-items: center; }
+.queue-progress progress { max-width: 100%; accent-color: var(--acon-accent); }
+.queue-status:empty { margin: 0; }
+.queue-work { display: grid; grid-template-columns: minmax(0, 1fr); gap: 1rem; margin-block: 1rem; }
+.queue-work > * { min-width: 0; overflow-wrap: anywhere; }
+.queue-form .answer-q { min-width: 0; }
+.queue-form .answer-other-text { min-width: 0; max-width: 100%; min-height: 44px; }
+.queue-item-title { margin-top: 0; }
+.queue-evidence .ui-detail h2 { display: none; }
+@media (min-width: 1024px) {
+  .queue-work { grid-template-columns: minmax(0, 3fr) minmax(0, 2fr); }
+}
