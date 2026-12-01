@@ -2,6 +2,8 @@
 
 ## [Unreleased]
 
+## [0.4.0] - 2026-12-01
+
 ### Changed
 
 - Pin `@staix/cli-output` to 0.1.5 so a stray escape before an astral character cannot leave a lone surrogate in terminal output. Exercise the published width, empty-style, and escape fixtures.
