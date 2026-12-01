@@ -18,7 +18,7 @@
 
 ### Compatibility
 
-- 0.4.x N-1 targets 0.3.0. Plugin API: existing plugins retain their snapshot and action behavior. 0.3.0 does not advertise `queues.v1`. Routes: queue snapshots opt into the existing console snapshot route; actions and initialize-era principal requests retain their previous behavior. Stateless principal requests require a console that advertises `2026-07-28`. Manifest files: `capabilities.queues` and `queuesMaxAgeMs` are optional and ignored by 0.3.0.
+- 0.4.x N-1 targets 0.3.0. CI runs its published conformance kit and a directional type bridge alongside the older compatibility checks. Plugin API: existing plugins retain their snapshot and action behavior. 0.3.0 does not advertise `queues.v1`. Routes: queue snapshots opt into the existing console snapshot route; actions and initialize-era principal requests retain their previous behavior. Stateless principal requests require a console that advertises `2026-07-28`. Manifest files: `capabilities.queues` and `queuesMaxAgeMs` are optional and ignored by 0.3.0.
 
 ## [0.3.0] - 2026-12-01
 
