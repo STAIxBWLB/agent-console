@@ -1,4 +1,5 @@
 // acon shell (H0). Vanilla ES module under a strict CSP: no inline code, and data is rendered as text, never as markup.
+import { createQueuesView } from "./queues.js";
 import { snapshotHeaders } from "./snapshot-headers.js";
 import { ICONS as TABLER } from "./vendor/icons/icons.js";
 const NODE = "local";
@@ -414,7 +415,7 @@ function reviewView(o, openSheet, onError, markIcon = () => null, assetUrl = nul
     for (let i = u.a; i <= u.b; i++) lines.push(h("span", { class: "ui-review-src", "data-i": String(i), text: rows[i].text }));
     const r = rows[u.a];
     const nums = doc.kind === "diff" ? `${r.oldNo ?? ""} ${r.newNo ?? ""}`.trim() : String(doc.kind === "prose" ? u.a + 1 : r.no);
-    const gutter = h("button", { type: "button", class: "ui-review-gutter", tabindex: k === focusAt ? "0" : "-1", "data-u": String(k), "aria-label": unitLabel(u), text: nums });
+    const gutter = o.inspectOnly ? h("span", { class: "ui-review-gutter", "aria-hidden": "true", text: nums }) : h("button", { type: "button", class: "ui-review-gutter", tabindex: k === focusAt ? "0" : "-1", "data-u": String(k), "aria-label": unitLabel(u), text: nums });
     const el = h("div", { class: `ui-review-unit${doc.kind === "diff" ? ` ui-review-${r.kind}` : ""}${marks.has(k) ? " ui-review-has-thread" : ""}`, "data-u": String(k) },
       gutter, h("div", { class: "ui-review-text" }, lines), threadsButton(k));
     unitEls[k] = el;
@@ -471,6 +472,7 @@ function reviewView(o, openSheet, onError, markIcon = () => null, assetUrl = nul
     g?.focus();
   }
   docEl.addEventListener("keydown", (e) => {
+    if (o.inspectOnly) return;
     const k = Number(e.target?.getAttribute?.("data-u"));
     if (!units.length || !Number.isInteger(k) || !String(e.target?.className ?? "").includes("ui-review-gutter")) return;
     const step = e.key === "ArrowDown" ? 1 : e.key === "ArrowUp" ? -1 : 0;
@@ -490,6 +492,7 @@ function reviewView(o, openSheet, onError, markIcon = () => null, assetUrl = nul
     if (e.key === "Escape" && selection) { e.preventDefault(); clear(true); }
   });
   docEl.addEventListener("click", (e) => {
+    if (o.inspectOnly) return;
     const k = Number(e.target?.getAttribute?.("data-u"));
     if (!String(e.target?.className ?? "").includes("ui-review-gutter") || !Number.isInteger(k)) return;
     anchorAt = null; focusUnit(k);
@@ -506,6 +509,7 @@ function reviewView(o, openSheet, onError, markIcon = () => null, assetUrl = nul
   const inDoc = (node) => { for (let n = node; n; n = n.parentNode) if (n === docEl) return true; return false; };
   const charAt = (node, offset, i) => (node?.nodeType === 3 ? offset : offset === 0 ? 0 : rows[i].text.length);
   docEl.addEventListener("mouseup", () => {
+    if (o.inspectOnly) return;
     const sel = typeof document.getSelection === "function" ? document.getSelection() : null;
     if (!sel || sel.isCollapsed || !sel.rangeCount) return;
     const range = sel.getRangeAt(0);
@@ -634,7 +638,7 @@ function reviewPagesView(o, openSheet, onError, markIcon, assetUrl) {
   }
   pages.forEach((p, i) => {
     const list = byPage.get(p.no) ?? [];
-    const button = h("button", { type: "button", class: "ui-review-page-btn", tabindex: i === 0 ? "0" : "-1", "data-page": String(p.no),
+    const button = o.inspectOnly ? h("span", { class: "ui-review-page-btn", text: p.label }) : h("button", { type: "button", class: "ui-review-page-btn", tabindex: i === 0 ? "0" : "-1", "data-page": String(p.no),
       "aria-label": `${p.label}, page ${p.no} of ${pages.length}. Enter comments on the whole page`, text: p.label });
     buttons.push(button);
     const svg = svgEl("svg", { class: "ui-review-page-overlay", viewBox: "0 0 1 1", preserveAspectRatio: "none", "aria-hidden": "true", focusable: "false" });
@@ -647,6 +651,7 @@ function reviewPagesView(o, openSheet, onError, markIcon, assetUrl) {
       h("figcaption", { class: "ui-review-page-head" }, button, mark), canvas);
     pageEls.push(el);
     docEl.append(el);
+    if (o.inspectOnly) return;
     // Pointer drag selects a region; coordinates are normalized to the rendered page box.
     let start = null;
     const at = (e) => { const b = canvas.getBoundingClientRect(); return [round4((e.clientX - b.left) / (b.width || 1)), round4((e.clientY - b.top) / (b.height || 1))]; };
@@ -1014,6 +1019,8 @@ darkQuery.addEventListener("change", () => { if (themeChoice() === "system") app
 
 // ---------- tools and routes ----------
 const readyTools = () => state.tools.filter((t) => t.status === "ready").sort((a, b) => rank(a.tool) - rank(b.tool) || a.tool.localeCompare(b.tool));
+const queueTools = () => readyTools().filter((tool) => tool.capabilities?.queues === true);
+const queueHash = () => hashFor(toolById("queues") ? "~queues" : "queues");
 const spaceTools = () => readyTools().filter((t) => t.capabilities?.space === true);
 const spaceHash = () => hashFor(toolById("space") ? "~space" : "space");
 const rank = (tool) => (TOOL_ORDER.includes(tool) ? TOOL_ORDER.indexOf(tool) : TOOL_ORDER.length);
@@ -1034,6 +1041,7 @@ function parseRoute() {
   const params = Object.fromEntries(new URLSearchParams(m[4] ?? ""));
   if (m[1] !== NODE) return { area: "inbox", params: {} };
   if ((m[2] === "~space" || (m[2] === "space" && !toolById("space"))) && spaceTools().length) return { area: "space", params };
+  if ((m[2] === "~queues" || (m[2] === "queues" && !toolById("queues"))) && queueTools().length) return { area: "queues", params };
   if (m[2] === "~audit" && !state.serve && !staticTransport) return { area: "audit", params };
   if (m[2] === "inbox" || m[2] === "system" || m[2] === "mini") return { area: m[2], params };
   const tool = toolById(m[2]);
@@ -1051,6 +1059,8 @@ function route() {
   $("view-inbox").hidden = r.area !== "inbox";
   $("view-system").hidden = r.area !== "system";
   $("view-audit").hidden = r.area !== "audit";
+  $("view-queues").hidden = r.area !== "queues";
+  if (prev.area === "queues" && r.area !== "queues") queuesView.hide();
   $("view-space").hidden = r.area !== "space";
   if (prev.area === "space" && r.area !== "space") spaceRenderer?.hide();
   if (!pip) miniView.hidden = r.area !== "mini";
@@ -1062,6 +1072,7 @@ function route() {
   if (r.area === "inbox") { renderInbox(true); if (r.params.id) selectKey(r.params.id, true); }
   if (r.area === "system") { renderSystem(); if (!pushState.checked) void refreshPushState(); }
   if (r.area === "audit") showAudit();
+  if (r.area === "queues") queuesView.show(queueTools());
   if (r.area === "mini") renderMini(true);
   if (r.area === "space") showSpace(prev.area === "space");
   if (r.area === "tool") showTool(r);
@@ -1078,7 +1089,7 @@ function renderRail() {
   if (document.title !== title) document.title = title;
   renderPet();
   const issues = state.serverErrors.length + state.clientErrors.length + state.tools.filter((t) => t.status !== "ready").length + (state.node?.pluginsError ? 1 : 0);
-  const sig = JSON.stringify([r.area, r.tool, count, issues, spaceTools().length > 0, readyTools().map((t) => [t.tool, t.title, t.icon])]);
+  const sig = JSON.stringify([r.area, r.tool, count, issues, spaceTools().length > 0, queueHash(), queueTools().length > 0, readyTools().map((t) => [t.tool, t.title, t.icon])]);
   if (sig === railSig) return;
   railSig = sig;
   const focused = $("areas").contains(document.activeElement) ? document.activeElement.getAttribute("href") : null;
@@ -1087,6 +1098,7 @@ function renderRail() {
     item(hashFor("inbox"), "inbox", "Inbox", r.area === "inbox", count ? h("span", { class: "badge", "aria-label": `${count} waiting`, text: String(count) }) : null),
     ...readyTools().map((t) => item(hashFor(t.tool), toolIcon(t), t.title, r.area === "tool" && r.tool === t.tool)),
     ...(spaceTools().length ? [item(spaceHash(), "agents", "Space", r.area === "space")] : []),
+    ...(queueTools().length ? [item(queueHash(), "review", "Queues", r.area === "queues")] : []),
     ...(!state.serve && !staticTransport ? [item(hashFor("~audit"), "system", "Audit", r.area === "audit")] : []),
     item(hashFor("system"), "system", "System", r.area === "system", issues ? h("span", { class: "badge warn", "aria-label": `${issues} issues`, text: "!" }) : null),
   );
@@ -1094,7 +1106,7 @@ function renderRail() {
 }
 function renderCrumbs() {
   const r = state.route;
-  const names = { system: "System", audit: "Audit", mini: "Mini", space: "Space" };
+  const names = { system: "System", audit: "Audit", mini: "Mini", space: "Space", queues: "Queues" };
   const parts = r.area === "tool" ? [toolById(r.tool)?.title ?? r.tool, panelsOf(toolById(r.tool)).find((p) => p.id === r.panel)?.title] : [names[r.area] ?? "Inbox"];
   $("crumbs").replaceChildren(...parts.flatMap((p, i) => (i ? [h("span", { class: "sep", "aria-hidden": "true", text: "/" }), h("span", { class: "sub", text: p })] : [h("span", { text: p })])));
 }
@@ -1441,7 +1453,7 @@ function choiceText(q, a) {
   return [...q.options.filter((o) => a.selected.includes(o.id)).map((o) => o.label), ...(a.other ? [`${q.other?.label ?? "Other"}: ${a.other}`] : [])].join(", ");
 }
 /** The form, or with several questions its review step. `submit(answers)` sends; `redraw()` re-renders the peek. */
-function answerForm(item, verb, draft, submit, redraw) {
+function answerForm(item, verb, draft, submit, redraw, { queue = false } = {}) {
   const form = verb.form;
   const name = (q) => `${item.key}:${q.id}`;
   const error = h("p", { class: "answer-error", role: "alert", text: draft.error });
@@ -1461,7 +1473,7 @@ function answerForm(item, verb, draft, submit, redraw) {
       return;
     }
     draft.error = "";
-    if (form.questions.length > 1 && draft.step === "edit") { draft.step = "review"; redraw(true); return; }
+    if (!queue && form.questions.length > 1 && draft.step === "edit") { draft.step = "review"; redraw(true); return; }
     submit(r.answers);
   };
   // A poll can change the question under the review step: with an answer now missing, go back to editing.
@@ -1480,6 +1492,7 @@ function answerForm(item, verb, draft, submit, redraw) {
   }
   const el = h("form", { class: "answer-form", novalidate: true, "aria-label": verb.label, onsubmit: (e) => { e.preventDefault(); next(); },
     onkeydown: (e) => {
+      if (queue && (e.defaultPrevented || e.isComposing || e.keyCode === 229)) return;
       if (e.key === "Enter" && e.target.tagName === "INPUT") { e.preventDefault(); next(); return; }
       // Radios move with arrows natively; checkboxes get the same between the options of one question.
       if ((e.key === "ArrowDown" || e.key === "ArrowUp") && e.target.type === "checkbox") {
@@ -1496,7 +1509,7 @@ function answerForm(item, verb, draft, submit, redraw) {
         // A single choice is either an option or the "Other" text.
         if (!q.multiple && d.other.trim()) { d.selected = []; for (const r of el.querySelectorAll(`input[name="${CSS.escape(name(q))}"]`)) r.checked = false; }
       } }) : null;
-    return h("fieldset", { class: "answer-q", "data-q": q.id },
+    return h("fieldset", { class: "answer-q", "data-q": q.id, disabled: queue && readOnly(item.tool) },
       h("legend", {}, q.header ? h("strong", { text: q.header }) : null, h("span", { text: q.prompt }), q.multiple ? h("small", { text: "Choose one or more." }) : null),
       ...q.options.map((o) => h("label", { class: "answer-opt" },
         h("input", { type: q.multiple ? "checkbox" : "radio", name: name(q), value: o.id, checked: d.selected.includes(o.id),
@@ -1511,7 +1524,7 @@ function answerForm(item, verb, draft, submit, redraw) {
   verb.reason ? h("label", { class: "answer-opt answer-other" }, h("span", { class: "answer-label", text: `Reason${verb.reason === "required" ? " (required)" : " (optional)"}` }),
     h("input", { type: "text", class: "answer-other-text answer-reason", maxlength: "500", autocomplete: "off", value: str(draft.reason), oninput: (e) => { draft.reason = e.target.value; } })) : null,
   error,
-  h("div", { class: "sheet-verbs" }, h("button", { type: "submit", class: "btn primary answer-submit", disabled: readOnly(item.tool), text: form.questions.length > 1 ? "Review answers" : `Submit: ${verb.label}` })));
+  h("div", { class: "sheet-verbs" }, h("button", { type: "submit", class: "btn primary answer-submit", disabled: readOnly(item.tool), text: !queue && form.questions.length > 1 ? "Review answers" : `Submit: ${verb.label}` })));
   return el;
 }
 function openAnswer(item, verb) {
@@ -1874,6 +1887,12 @@ async function pollPanel() {
 }
 
 // ---------- actions and confirm ----------
+function actionUndo(tool, result, opts) {
+  if (!result.undo || !str(result.undo.action)) return {};
+  const undo = () => runAction(tool, result.undo, { label: "Undo", mini: opts.mini, inbox: opts.inbox });
+  return { undo: opts.onUndo ? opts.onUndo(undo) : undo };
+}
+
 async function runAction(tool, input, opts) {
   if (readOnly(tool)) { toast("This console is read-only; actions are turned off.", { tone: "err" }); return { ok: false, readOnly: true }; }
   const r = await post(`/p/${tool}/action`, input);
@@ -1884,7 +1903,7 @@ async function runAction(tool, input, opts) {
     return confirmFlow(tool, input, d, opts);
   }
   if (d?.ok) {
-    toast(str(d.message) || `${opts.label ?? "Done"}: done`, d.undo && str(d.undo.action) ? { undo: () => runAction(tool, d.undo, { label: "Undo", mini: opts.mini }) } : {});
+    toast(str(d.message) || `${opts.label ?? "Done"}: done`, actionUndo(tool, d, opts));
     afterAction(tool, opts);
   } else if (r.status !== 401) toast(str(d?.error) || "The action failed.", { tone: "err" });
   return d;
@@ -1908,7 +1927,7 @@ async function confirmFlow(tool, input, first, opts) {
     if (d?.stale) { current = { ...current, expired: true }; note = "This preview expired or was already used. Refresh it to continue."; continue; }
     closeConfirm();
     if (d?.ok) {
-      toast(str(d.message) || `${current.verb ?? opts.label ?? "Done"}: done`, d.undo && str(d.undo.action) ? { undo: () => runAction(tool, d.undo, { label: "Undo", mini: opts.mini }) } : {});
+      toast(str(d.message) || `${current.verb ?? opts.label ?? "Done"}: done`, actionUndo(tool, d, opts));
       afterAction(tool, opts);
     } else if (r.status !== 401) toast(str(d?.error) || "The action failed.", { tone: "err" });
     return d;
@@ -2116,6 +2135,13 @@ function showKeys() {
   dlg.showModal();
   dlg.querySelector(".dialog-foot .btn").focus();
 }
+
+const queuesView = createQueuesView($("view-queues"), {
+  h, readOnly, runAction, answerForm,
+  snapshot: async (tool, input, fresh) => (await post(`/p/${tool}/snapshot`, { after: 0, panel: "queues", ...input }, fresh ? { "X-Acon-Fresh": "1" } : {})).data,
+  detail: consoleUi.detail,
+  review: (tool, doc) => kitFor(tool, hashFor, pluginPath).review({ doc, threads: [], inspectOnly: true }),
+});
 
 // ---------- Space snapshots (rendering is a private, lazy-loaded DOM module) ----------
 let spaceModule = null, spaceRenderer = null, spaceLoading = null;
@@ -2518,6 +2544,10 @@ async function loadTools() {
   state.serverErrors = Array.isArray(r.data.errors) ? r.data.errors : [];
   renderRail();
   if (state.route.area === "system") renderSystem();
+  if (state.route.area === "queues") {
+    if (queueTools().length) queuesView.show(queueTools());
+    else navigate("inbox");
+  }
   if (state.route.area === "space") {
     if (spaceTools().length) renderSpace();
     else navigate("inbox");
@@ -2529,6 +2559,7 @@ async function loadTools() {
 function endSession(message) {
   if (state.ended) return;
   state.ended = true;
+  queuesView.hide();
   // Mini in Picture-in-Picture must not stay apparently actionable: closing it returns Mini to the page, where it is hidden below.
   if (pip) pip.close();
   closeSheet();

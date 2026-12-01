@@ -336,6 +336,9 @@ Run `bun scripts/perf-snapshots.ts` to load registered plugins and print cold an
 
 ### Annotation queues
 
+Queues appears in the rail when a ready tool offers annotation queues. Choose a queue, inspect the item evidence and save a label to advance. Within the view, use `1`–`8` for the focused question, Enter to submit, `j`/`k` to move and `s` to skip for this session. When the tool offers undo, use its toast button or press `u` within 10 seconds. A refused label keeps your answers. Read-only nodes still show the queue and its evidence.
+
+
 Declare `capabilities.queues: true` and check `ctx.features?.includes("queues.v1")` before using the queue contract. The authenticated console snapshot route calls `snapshot({panel: "queues", after, queueId?, cursor?})`. This opts the plugin into a console-only read without adding a navigation panel or a `capabilities.reads` entry. A manifest enabling the capability must keep `queues` out of both lists. Existing plugins that use that id without enabling the capability keep their current behavior. Principal snapshots cannot read an opted-in queue.
 
 Return a `QueueSnapshot` with `queues: [{id, title, remaining, total?, hint?}]` and optional `active: {queueId, items, nextCursor?}`. Send the catalog on every successful reply. To request the next page, pair the producer's opaque `nextCursor` with the same `queueId`. Each `QueueItem` includes `id`, ISO timestamp `at`, `title`, a `VerbForm` and `submitAction`. Optional `summary`, `provenance` and `sections` carry text. `reviewDoc` uses the existing `ReviewDoc` format. If the manifest lists `capabilities.actions`, include each `submitAction` there. The console rejects invalid replies before caching, with limits of 20 queues, 100 items per page and 256 KiB of UTF-8 JSON per snapshot. `queueItemProblems`, `queueSnapshotProblems` and `registerConsoleConformance` are available from the conformance module.

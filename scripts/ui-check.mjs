@@ -26,11 +26,11 @@ import { runSpaceTracker } from "./ui-check-space-tracker.mjs";
 import { runStaticCheck } from "./ui-check-static.mjs";
 
 const root = resolve(dirname(fileURLToPath(import.meta.url)), "..");
-const options = { output: resolve("ui-check"), baseline: null, forceOverflow: false, staticOnly: false, spaceMotionOnly: false, spaceViewsOnly: false, loginOnly: false, visualOnly: false, artRoot: null };
+const options = { output: resolve("ui-check"), baseline: null, forceOverflow: false, staticOnly: false, spaceMotionOnly: false, spaceViewsOnly: false, queuesOnly: false, loginOnly: false, visualOnly: false, artRoot: null };
 for (let i = 2; i < process.argv.length; i += 1) {
   const arg = process.argv[i];
   if (arg === "--help") {
-    console.log("Usage: node scripts/ui-check.mjs [--output DIR] [--baseline report.json] [--force-overflow] [--space-motion-only] [--space-views-only] [--space-tracker-only] [--static-only] [--login-only] [--visual-only] [--art-root DIR]\n--login-only runs the bearer /login matrix (#65) only.\n--space-tracker-only runs the Space Tracker matrix (#124) only.\n--space-motion-only runs the single Space motion/regression context instead of the full matrix.\nEnvironment: PLAYWRIGHT_MODULE (absolute package path), PLAYWRIGHT_EXECUTABLE_PATH, BUN_BIN");
+    console.log("Usage: node scripts/ui-check.mjs [--output DIR] [--baseline report.json] [--force-overflow] [--space-motion-only] [--space-views-only] [--space-tracker-only] [--queues-only] [--static-only] [--login-only] [--visual-only] [--art-root DIR]\n--login-only runs the bearer /login matrix (#65) only.\n--space-tracker-only runs the Space Tracker matrix (#124) only.\n--space-motion-only runs the single Space motion/regression context instead of the full matrix.\nEnvironment: PLAYWRIGHT_MODULE (absolute package path), PLAYWRIGHT_EXECUTABLE_PATH, BUN_BIN");
     process.exit(0);
   }
   if (arg === "--static-only") options.staticOnly = true;
@@ -38,6 +38,7 @@ for (let i = 2; i < process.argv.length; i += 1) {
   else if (arg === "--space-motion-only") options.spaceMotionOnly = true;
   else if (arg === "--space-views-only") options.spaceViewsOnly = true;
   else if (arg === "--space-tracker-only") options.spaceTrackerOnly = true;
+  else if (arg === "--queues-only") options.queuesOnly = true;
   else if (arg === "--visual-only") options.visualOnly = true;
   else if (arg === "--login-only") options.loginOnly = true;
   else if (arg === "--art-root" && process.argv[i + 1]) options.artRoot = resolve(process.argv[++i]);
@@ -45,7 +46,7 @@ for (let i = 2; i < process.argv.length; i += 1) {
   else throw new Error(`Unknown or incomplete argument: ${arg}`);
 }
 
-if ([options.spaceMotionOnly, options.spaceViewsOnly, options.staticOnly, options.loginOnly, options.visualOnly].filter(Boolean).length > 1) throw new Error("Choose only one focused probe mode");
+if ([options.spaceMotionOnly, options.spaceViewsOnly, options.staticOnly, options.loginOnly, options.visualOnly, options.queuesOnly].filter(Boolean).length > 1) throw new Error("Choose only one focused probe mode");
 if (options.artRoot && !options.spaceViewsOnly) throw new Error("--art-root requires --space-views-only");
 
 if (options.visualOnly && options.forceOverflow) throw new Error("--force-overflow has no overflow control in --visual-only; remove --force-overflow or choose a probe that checks overflow");
@@ -158,7 +159,7 @@ const {pets,problems:petProblems} = loadPets([petsDir]);
 const {packs:assetPacks,problems:assetProblems} = loadAssetPacks([assetsDir]);
 if(petProblems.length || assetProblems.length || (!artRoot && pets.length!==1) || assetPacks.length!==1) throw new Error("Synthetic fixture packages failed validation: "+[...petProblems,...assetProblems].join("; "));
 async function entry(tool) {
-const plugin = createDemoPlugin(tool);
+const plugin = createDemoPlugin(tool, {queues: tool === "demo"});
 if(tool==="echo") {plugin.manifest.title="Echo";plugin.manifest.capabilities={space:true};plugin.manifest.commands=[];}
 plugin.manifest.capabilities.reads=["fixture-read"];
 plugin.manifest.pollMs=2000;
@@ -213,7 +214,7 @@ async function cleanup() {
 for (const signal of ["SIGINT", "SIGTERM"]) process.once(signal, () => { void cleanup().finally(() => process.exit(signal === "SIGINT" ? 130 : 143)); });
 
 const report = {
-  schema: 1, mode: options.staticOnly ? "static-only" : options.loginOnly ? "login-only" : options.spaceMotionOnly ? "space-motion-only" : "full", startedAt: new Date().toISOString(), matrix: { widths: [375, 768, 1024, 1440], themes: ["light", "dark"], textPercent: [100, 200] },
+  schema: 1, mode: options.staticOnly ? "static-only" : options.loginOnly ? "login-only" : options.spaceMotionOnly ? "space-motion-only" : options.queuesOnly ? "queues-only" : "full", startedAt: new Date().toISOString(), matrix: { widths: [375, 768, 1024, 1440], themes: ["light", "dark"], textPercent: [100, 200] },
   supplementalMatrix: { widths: [320], themes: ["light", "dark"], textPercent: [100], view: "space-fallback" },
   miniPopout: { width: 320, height: 440, themes: ["light", "dark"], textPercent: [100, 200] }, miniFallback: { width: 375, theme: "light", textPercent: 100, pet: "off", pack: false },
   forceOverflow: options.forceOverflow, baseline: options.baseline, captures: [], findings: [], spaceChecks: [], workerChecks: [],
@@ -289,7 +290,7 @@ function measurePage() {
   const dialog = document.querySelector("dialog[open]");
   const sheet = document.querySelector("#sheet:not([hidden])");
   const surface = dialog ?? sheet ?? document.querySelector("#app");
-  const textSelectors = [".search-label", ".row-title", ".row-sub", ".tab[aria-selected='true']", ".opt-title", ".opt-sub", ".sheet-head h2", ".ui-detail-head h2", ".space-actor strong", ".space-card-label", ".space-zone h2", ".space-roster-actor", ".space-roster-zone", ".space-roster-link"];
+  const textSelectors = [".queue-selector summary", ".queue-item-title", ".queue-form .answer-label", ".queue-navigation .btn", ".search-label", ".row-title", ".row-sub", ".tab[aria-selected='true']", ".opt-title", ".opt-sub", ".sheet-head h2", ".ui-detail-head h2", ".space-actor strong", ".space-card-label", ".space-zone h2", ".space-roster-actor", ".space-roster-zone", ".space-roster-link"];
   for (const selector of textSelectors) {
     for (const el of surface.querySelectorAll(selector)) {
       if (!shown(el)) continue;
@@ -522,6 +523,92 @@ async function capture(page, scenario, view, extra = []) {
   await page.screenshot({ path: join(options.output, screenshot), fullPage: true });
   report.captures.push(entry);
   report.findings.push(...findings.map((finding) => ({ capture: key, ...finding })));
+}
+
+async function runQueues(ticket) {
+  for (const width of report.matrix.widths) for (const theme of report.matrix.themes) for (const textPercent of report.matrix.textPercent) {
+    const scenario = { width, theme, textPercent };
+    const context = await browser.newContext({ viewport: { width, height: 950 }, hasTouch: true, colorScheme: theme });
+    const page = await context.newPage();
+    const findings = [];
+    page.on("pageerror", (error) => findings.push({ kind: "queues-page-error", detail: error.message }));
+    const readOnly = width === 375 && theme === "dark" && textPercent === 200;
+    try {
+      if (readOnly) await page.route("**/tools", async (route) => {
+        const response = await route.fetch();
+        await fulfillSnapshotFixture(route, response, { ...await response.json(), readOnly: true });
+      });
+      await page.goto((await ticket()).url);
+      const inbox = page.locator('#areas a[href="#/local/inbox"]');
+      const queues = page.locator('#areas a[href="#/local/queues"]');
+      await queues.waitFor();
+      const inboxBefore = await inbox.textContent();
+      await page.evaluate(({ theme, textPercent }) => {
+        document.documentElement.dataset.theme = theme;
+        document.documentElement.style.fontSize = `${textPercent}%`;
+      }, scenario);
+      await queues.click();
+      const view = page.locator("#view-queues");
+      const title = view.locator(".queue-item-title");
+      await title.waitFor();
+      if ((await view.textContent()).includes("null")) findings.push({ kind: "queues-placeholder", detail: "A missing field rendered a placeholder" });
+      const selector = view.locator(".queue-selector summary");
+      if (!(await selector.textContent()).includes("Abstract screening")) findings.push({ kind: "queues-picker", detail: "The current queue label is missing" });
+      if (options.forceOverflow) await page.evaluate(() => {
+        // Match the existing document-level control. This stays in place during fixture refreshes.
+        const bad = document.createElement("div");
+        bad.style.width = "200vw";
+        bad.style.height = "1px";
+        bad.dataset.uiCheck = "forced-overflow";
+        document.body.append(bad);
+      });
+      const short = await view.locator("select, button, .answer-opt, summary").evaluateAll((controls) => controls
+        .filter((el) => el.getBoundingClientRect().height > 0 && el.getBoundingClientRect().height < 44)
+        .map((el) => `${el.textContent.trim()} (${el.getBoundingClientRect().height}px)`));
+      if (short.length) findings.push({ kind: "queues-touch-target", detail: short.join(", ") });
+      if (await view.locator(".answer-submit").isDisabled() !== readOnly) findings.push({ kind: "queues-read-only", detail: "Submit availability disagrees with node status" });
+      if (await inbox.textContent() !== inboxBefore) findings.push({ kind: "queues-inbox-badge", detail: "Opening the queue changed the inbox badge" });
+      if (await view.evaluate((el) => el.scrollWidth > el.clientWidth + 1)) findings.push({ kind: "queue-horizontal-overflow", detail: "Queue content is wider than the view" });
+      await capture(page, scenario, "queues", findings);
+      if (!options.forceOverflow && width === 768 && theme === "light" && textPercent === 100) {
+        await selector.focus();
+        await page.keyboard.press("Enter");
+        await view.getByRole("button", { name: "Demo · Abstract screening" }).waitFor();
+        await page.keyboard.press("Enter");
+        await title.focus();
+        await page.keyboard.press("2");
+        const focus = await view.getByRole("radio", { name: "Exclude" }).evaluate((radio) => {
+          const style = getComputedStyle(radio);
+          return radio === document.activeElement && style.outlineStyle !== "none" && parseFloat(style.outlineWidth) >= 2;
+        });
+        if (!focus) throw new Error("Numeric selection did not give its option visible keyboard focus");
+        await page.keyboard.press("Enter");
+        await view.locator(".answer-error").filter({ hasText: "Fixture label was refused." }).waitFor();
+        if (!(await view.getByRole("radio", { name: "Exclude" }).isChecked())) throw new Error("A refused submission discarded the draft");
+        await page.keyboard.press("1");
+        await page.keyboard.press("Enter");
+        await view.getByRole("heading", { name: "Review the second abstract" }).waitFor();
+        await view.getByText("1 / 3 completed").waitFor();
+        await page.keyboard.press("u");
+        await view.getByRole("heading", { name: "Screen the first abstract" }).waitFor();
+        await view.getByText("0 / 3 completed").waitFor();
+        await page.keyboard.press("j");
+        await view.getByRole("heading", { name: "Review the second abstract" }).waitFor();
+        await view.locator(".ui-review-doc").waitFor();
+        const commentControls = await view.locator(".ui-review-doc button").count();
+        if (commentControls) throw new Error("Queue evidence exposed review comment controls");
+        await page.keyboard.press("k");
+        await view.getByRole("heading", { name: "Screen the first abstract" }).waitFor();
+        await page.keyboard.press("s");
+        await view.getByRole("heading", { name: "Review the second abstract" }).waitFor();
+        await page.keyboard.press("j");
+        await view.getByRole("heading", { name: "Screen the third abstract" }).waitFor();
+        report.queueKeyboard = { passed: true, visibleFocus: true, refusalDraft: true, submitAndAdvance: true, undo: true, skip: true, pagination: true };
+      }
+    } catch (error) {
+      report.findings.push({ capture: `${width}-${theme}-${textPercent}-queues`, kind: "queues-probe", detail: error.message.slice(0, 1250) });
+    } finally { await context.close(); }
+  }
 }
 
 async function waitSpacePoll(page) {
@@ -1553,7 +1640,7 @@ try {
   process.env.TMPDIR = env.TMPDIR;
   browser = await chromium.launch({ headless: true, env, ...(process.env.PLAYWRIGHT_EXECUTABLE_PATH ? { executablePath: process.env.PLAYWRIGHT_EXECUTABLE_PATH } : {}) });
   report.browserVersion = browser.version();
-  const focused = options.staticOnly || options.spaceMotionOnly || options.spaceViewsOnly || options.spaceTrackerOnly || options.loginOnly || options.visualOnly;
+  const focused = options.staticOnly || options.spaceMotionOnly || options.spaceViewsOnly || options.spaceTrackerOnly || options.loginOnly || options.visualOnly || options.queuesOnly;
   if (!focused) {
     await runPanelWorker(ticket);
     for (const width of report.matrix.widths) for (const theme of report.matrix.themes) for (const textPercent of report.matrix.textPercent) await runScenario(ticket, { width, theme, textPercent });
@@ -1562,6 +1649,7 @@ try {
     for (const theme of report.miniPopout.themes) for (const textPercent of report.miniPopout.textPercent) await runMini(ticket, { width: report.miniPopout.width, theme, textPercent }, "mini-popout", report.miniPopout.height, true);
     await runMini(ticket, { width: 375, theme: "light", textPercent: 100 }, "mini-fallback", 1000, false);
   }
+  if (!focused || options.queuesOnly) await runQueues(ticket);
   if (!focused || options.spaceMotionOnly) await runSpaceMotion(ticket);
   if (!focused || options.spaceViewsOnly) {
     await runSpaceViews(ticket);
