@@ -20,6 +20,8 @@ export interface ServeOptions {
   mode: "access" | "bearer" | "loopback";
   /** #45: every plugin action is refused without calling the plugin; snapshots, search and assets are unchanged. */
   readOnly?: boolean;
+  /** Opt in to read-only principal audit access for verified person sessions. */
+  auditView?: boolean;
   /** #65, bearer mode only: checks a token typed into `/login`, which then gets a session cookie. */
   checkToken?: (token: string) => boolean;
   /** Verified Access claims for principal registry mapping, never raw identity headers. */
@@ -154,7 +156,7 @@ export function bearerVerifier(file: string): ((header: string | null) => boolea
   return typeof value === "function" ? value : value.legacy;
 }
 
-export interface ServeArgs { host?: string; port?: string; origins: string[]; readOnly?: boolean }
+export interface ServeArgs { host?: string; port?: string; origins: string[]; readOnly?: boolean; auditView?: boolean }
 
 /** Builds the serve options from flags and the environment; a string is a refusal to print. */
 export function serveConfig(args: ServeArgs, env: Record<string, string | undefined>, certsUrl?: string): ServeOptions | string {
@@ -165,8 +167,13 @@ export function serveConfig(args: ServeArgs, env: Record<string, string | undefi
 export function serveConfigDiagnostic(args: ServeArgs, env: Record<string, string | undefined>, certsUrl?: string): ServeOptions | ConfigRefusal {
   const raw = env.ACON_READ_ONLY;
   if (raw !== undefined && raw !== "" && raw !== "0" && raw !== "1") return refusal("ACON_READ_ONLY must be 1 (read-only) or 0", "ACON_READ_ONLY must be 1 (read-only) or 0", "Set ACON_READ_ONLY=1 or ACON_READ_ONLY=0");
+  const audit = env.ACON_AUDIT_VIEW;
+  if (audit !== undefined && audit !== "" && audit !== "0" && audit !== "1") return refusal("ACON_AUDIT_VIEW must be 1 (enabled) or 0", "ACON_AUDIT_VIEW must be 1 (enabled) or 0", "Set ACON_AUDIT_VIEW=1 or ACON_AUDIT_VIEW=0");
   const config = authConfig(args, env, certsUrl);
-  return "error" in config || !(args.readOnly || raw === "1") ? config : { ...config, readOnly: true };
+  if ("error" in config) return config;
+  const auditView = args.auditView || audit === "1";
+  if (auditView && config.mode === "loopback") return refusal("audit view requires authenticated serve mode", "audit view requires authenticated serve mode", "Configure Cloudflare Access or set ACON_TOKEN_FILE before enabling Audit");
+  return { ...config, ...(args.readOnly || raw === "1" ? { readOnly: true } : {}), ...(auditView ? { auditView: true } : {}) };
 }
 
 function authConfig(args: ServeArgs, env: Record<string, string | undefined>, certsUrl?: string): ServeOptions | ConfigRefusal {

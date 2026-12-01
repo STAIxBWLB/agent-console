@@ -187,11 +187,11 @@ test("snooze expiry refreshes Inbox, Mini/PiP and pet pose without changed provi
 test("signature-unchanged rail refreshes do not rewrite the document title", () => {
   let titleWrites = 0;
   const railSource = source.slice(source.indexOf("function renderRail()"), source.indexOf("function renderCrumbs()"));
-  const signature = JSON.stringify(["inbox", undefined, 0, 0, false, "#/local/queues", false, []]);
+  const signature = JSON.stringify(["inbox", undefined, 0, 0, false, "#/local/queues", false, true, []]);
   const render = runInNewContext(`let railSig = ${JSON.stringify(signature)}; ${railSource}\nrenderRail`, {
     state: { route: { area: "inbox" }, tools: [], serverErrors: [], clientErrors: [] },
     document: { get title() { return "acon"; }, set title(_value: string) { titleWrites++; } },
-    needsMeCount: () => 0, renderPet() {}, spaceTools: () => [], queueTools: () => [], queueHash: () => "#/local/queues", readyTools: () => [],
+    needsMeCount: () => 0, renderPet() {}, spaceTools: () => [], queueTools: () => [], queueHash: () => "#/local/queues", auditAvailable: () => true, readyTools: () => [],
   });
   render(); render(); expect(titleWrites).toBe(0);
 });

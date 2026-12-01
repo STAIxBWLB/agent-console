@@ -171,7 +171,7 @@ function reportPath(report: Report, label: string, value: string): void {
 }
 
 const shellQuote = (value: string) => `'${value.replace(/'/g, "'\\''")}'`;
-const serveArgs = (values: Record<string, string[]>, flags: Set<string>): ServeArgs => ({ host: values["--host"]?.[0], port: values["--port"]?.[0], origins: values["--origin"] ?? [], readOnly: flags.has("--read-only") });
+const serveArgs = (values: Record<string, string[]>, flags: Set<string>): ServeArgs => ({ host: values["--host"]?.[0], port: values["--port"]?.[0], origins: values["--origin"] ?? [], readOnly: flags.has("--read-only"), auditView: flags.has("--audit-view") });
 
 function token(home: string, file: string | undefined, force: boolean): number {
   const path = file ? resolve(file) : tokenPath(home);
@@ -202,6 +202,8 @@ function setupLaunchd(home: string, values: Record<string, string[]>, flags: Set
   const args = [
     ...(values["--host"] ? ["--host", values["--host"][0]!] : []), ...(values["--port"] ? ["--port", values["--port"][0]!] : []),
     ...(values["--origin"] ?? []).flatMap((o) => ["--origin", o]), ...(flags.has("--read-only") ? ["--read-only"] : []),
+    // Persist opt-in as an argument without copying ACON_AUDIT_VIEW into EnvironmentVariables.
+    ...(config.auditView ? ["--audit-view"] : []),
   ];
   const bun = stableBun(process.execPath, process.env.PATH);
   if (!isAbsolute(bun)) return fail(`the bun path ${bun} is not absolute`, EXIT.fail, "Install Bun at an absolute path and retry acon setup launchd");

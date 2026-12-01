@@ -1022,6 +1022,8 @@ const readyTools = () => state.tools.filter((t) => t.status === "ready").sort((a
 const queueTools = () => readyTools().filter((tool) => tool.capabilities?.queues === true);
 const queueHash = () => hashFor(toolById("queues") ? "~queues" : "queues");
 const spaceTools = () => readyTools().filter((t) => t.capabilities?.space === true);
+const auditNodes = () => (staticTransport?.nodes ?? []).filter((node) => node.data?.audit === true && ["online", "slow"].includes(node.status));
+const auditAvailable = () => staticTransport ? auditNodes().length > 0 : !state.serve || state.audit === true;
 const spaceHash = () => hashFor(toolById("space") ? "~space" : "space");
 const rank = (tool) => (TOOL_ORDER.includes(tool) ? TOOL_ORDER.indexOf(tool) : TOOL_ORDER.length);
 const toolById = (id) => readyTools().find((t) => t.tool === id);
@@ -1042,7 +1044,12 @@ function parseRoute() {
   if (m[1] !== NODE) return { area: "inbox", params: {} };
   if ((m[2] === "~space" || (m[2] === "space" && !toolById("space"))) && spaceTools().length) return { area: "space", params };
   if ((m[2] === "~queues" || (m[2] === "queues" && !toolById("queues"))) && queueTools().length) return { area: "queues", params };
-  if (m[2] === "~audit" && !state.serve && !staticTransport) return { area: "audit", params };
+  if (m[2] === "~audit" && auditAvailable()) {
+    if (!staticTransport && !m[3]) return { area: "audit", params };
+    const nodes = auditNodes();
+    const node = m[3] ? nodes.find((candidate) => candidate.id === m[3]) : nodes[0];
+    if (node) return { area: "audit", auditNode: node.id, params };
+  }
   if (m[2] === "inbox" || m[2] === "system" || m[2] === "mini") return { area: m[2], params };
   const tool = toolById(m[2]);
   if (!tool) return { area: "inbox", params: {} };
@@ -1059,6 +1066,7 @@ function route() {
   $("view-inbox").hidden = r.area !== "inbox";
   $("view-system").hidden = r.area !== "system";
   $("view-audit").hidden = r.area !== "audit";
+  if (staticTransport && prev.area === "audit" && r.area !== "audit") resetAudit();
   $("view-queues").hidden = r.area !== "queues";
   if (prev.area === "queues" && r.area !== "queues") queuesView.hide();
   $("view-space").hidden = r.area !== "space";
@@ -1089,7 +1097,7 @@ function renderRail() {
   if (document.title !== title) document.title = title;
   renderPet();
   const issues = state.serverErrors.length + state.clientErrors.length + state.tools.filter((t) => t.status !== "ready").length + (state.node?.pluginsError ? 1 : 0);
-  const sig = JSON.stringify([r.area, r.tool, count, issues, spaceTools().length > 0, queueHash(), queueTools().length > 0, readyTools().map((t) => [t.tool, t.title, t.icon])]);
+  const sig = JSON.stringify([r.area, r.tool, count, issues, spaceTools().length > 0, queueHash(), queueTools().length > 0, auditAvailable(), readyTools().map((t) => [t.tool, t.title, t.icon])]);
   if (sig === railSig) return;
   railSig = sig;
   const focused = $("areas").contains(document.activeElement) ? document.activeElement.getAttribute("href") : null;
@@ -1099,7 +1107,7 @@ function renderRail() {
     ...readyTools().map((t) => item(hashFor(t.tool), toolIcon(t), t.title, r.area === "tool" && r.tool === t.tool)),
     ...(spaceTools().length ? [item(spaceHash(), "agents", "Space", r.area === "space")] : []),
     ...(queueTools().length ? [item(queueHash(), "review", "Queues", r.area === "queues")] : []),
-    ...(!state.serve && !staticTransport ? [item(hashFor("~audit"), "system", "Audit", r.area === "audit")] : []),
+    ...(auditAvailable() ? [item(hashFor("~audit"), "system", "Audit", r.area === "audit")] : []),
     item(hashFor("system"), "system", "System", r.area === "system", issues ? h("span", { class: "badge warn", "aria-label": `${issues} issues`, text: "!" }) : null),
   );
   if (focused) $("areas").querySelector(`a[href="${CSS.escape(focused)}"]`)?.focus({ preventScroll: true });
@@ -1107,20 +1115,23 @@ function renderRail() {
 function renderCrumbs() {
   const r = state.route;
   const names = { system: "System", audit: "Audit", mini: "Mini", space: "Space", queues: "Queues" };
-  const parts = r.area === "tool" ? [toolById(r.tool)?.title ?? r.tool, panelsOf(toolById(r.tool)).find((p) => p.id === r.panel)?.title] : [names[r.area] ?? "Inbox"];
+  const parts = r.area === "tool" ? [toolById(r.tool)?.title ?? r.tool, panelsOf(toolById(r.tool)).find((p) => p.id === r.panel)?.title] : [names[r.area] ?? "Inbox", r.auditNode].filter(Boolean);
   $("crumbs").replaceChildren(...parts.flatMap((p, i) => (i ? [h("span", { class: "sep", "aria-hidden": "true", text: "/" }), h("span", { class: "sub", text: p })] : [h("span", { text: p })])));
 }
 function renderTabs() {
   const r = state.route;
   const tabs = $("tabs");
-  if (r.area !== "tool") { tabs.hidden = true; tabs.replaceChildren(); return; }
-  const tool = toolById(r.tool);
+  const audit = r.area === "audit" && staticTransport;
+  if (r.area !== "tool" && !audit) { tabs.hidden = true; tabs.replaceChildren(); return; }
+  const tool = r.area === "tool" ? toolById(r.tool) : null;
+  const views = audit ? auditNodes().map(({ id }) => ({ id, title: id })) : panelsOf(tool);
+  const active = audit ? r.auditNode : r.panel;
   tabs.hidden = false;
-  tabs.setAttribute("aria-label", `${tool.title} views`);
+  tabs.setAttribute("aria-label", audit ? "Audit nodes" : `${tool.title} views`);
   const hadFocus = tabs.contains(document.activeElement);
-  tabs.replaceChildren(...panelsOf(tool).map((p) => h("button", {
-    type: "button", role: "tab", class: "tab", "aria-selected": String(p.id === r.panel), tabindex: p.id === r.panel ? "0" : "-1",
-    onclick: () => navigate(tool.tool, p.id), text: p.title,
+  tabs.replaceChildren(...views.map((view) => h("button", {
+    type: "button", role: "tab", class: "tab", "aria-selected": String(view.id === active), tabindex: view.id === active ? "0" : "-1",
+    onclick: () => navigate(audit ? "~audit" : tool.tool, view.id), text: view.title,
   })));
   if (hadFocus) tabs.querySelector('[aria-selected="true"]')?.focus();
   requestAnimationFrame(() => {
@@ -2373,13 +2384,18 @@ function snapshotCacheCard() {
     ...(sections.length ? sections : [h("p", { class: "sub", text: "This node does not report snapshot cache diagnostics." })]));
 }
 
-// Audit is local-only; every query and export is bounded and filtered by the server.
-const auditState = { filters: {}, offset: 0, sequence: 0, result: null, error: "" };
+// Audit rows are scoped to a single node. The server bounds and filters every query.
+const auditState = { node: undefined, filters: {}, offset: 0, sequence: 0, result: null, error: "" };
+function resetAudit(node) {
+  Object.assign(auditState, { node, filters: {}, offset: 0, sequence: auditState.sequence + 1, result: null, error: "" });
+}
 async function fetchAudit(exportRows = false) {
   const sequence = ++auditState.sequence;
-  const result = await post("/audit", { ...auditState.filters, offset: auditState.offset, limit: 50, export: exportRows });
-  if (sequence !== auditState.sequence || state.route.area !== "audit") return;
-  if (result.status !== 200) { auditState.result = null; auditState.error = str(result.data?.error) || "Audit could not load; check the local console."; renderAudit(); return; }
+  const node = state.route.auditNode;
+  const query = { ...auditState.filters, offset: auditState.offset, limit: 50, ...(exportRows ? { export: true } : {}) };
+  const result = staticTransport ? await staticTransport.audit(node, query) : await post("/audit", query);
+  if (sequence !== auditState.sequence || state.route.area !== "audit" || state.route.auditNode !== node) return;
+  if (result.status !== 200) { auditState.result = null; auditState.error = str(result.data?.error) || "Audit could not load. Check the node in System and retry."; renderAudit(); return; }
   auditState.error = "";
   if (exportRows) {
     const url = URL.createObjectURL(new Blob([result.data.jsonl], { type: "application/x-ndjson" }));
@@ -2391,7 +2407,11 @@ async function fetchAudit(exportRows = false) {
   auditState.result = result.data;
   renderAudit();
 }
-function showAudit() { renderAudit(); void fetchAudit(); }
+function showAudit() {
+  if (auditState.node !== state.route.auditNode) resetAudit(state.route.auditNode);
+  renderAudit();
+  void fetchAudit();
+}
 function renderAudit() {
   const root = $("view-audit");
   const fields = [["principal", "Principal", "text"], ["operation", "Operation", "text"], ["outcome", "Outcome", "text"], ["from", "From (UTC)", "date"], ["to", "To (UTC)", "date"]];
@@ -2415,7 +2435,7 @@ function renderAudit() {
       h("button", { type: "button", class: "btn", disabled: auditState.offset === 0, onclick: () => { auditState.offset = Math.max(0, auditState.offset - 50); void fetchAudit(); }, text: "Previous" }),
       h("span", { text: `Offset ${auditState.offset}` }),
       h("button", { type: "button", class: "btn", disabled: !result?.hasMore, onclick: () => { auditState.offset += 50; void fetchAudit(); }, text: "Next" }),
-      h("button", { type: "button", class: "btn", disabled: !result || Boolean(auditState.error), onclick: () => void fetchAudit(true), text: "Export JSONL" })));
+      staticTransport ? null : h("button", { type: "button", class: "btn", disabled: !result || Boolean(auditState.error), onclick: () => void fetchAudit(true), text: "Export JSONL" })));
 }
 
 // Push is explicitly enabled per device and only on the same-origin serve shell.
@@ -2524,6 +2544,7 @@ function renderSystem(force = false) {
 }
 
 async function loadTools() {
+  const previousAuditNodes = auditNodes().map(({ id }) => id).join(",");
   const r = await post("/tools");
   if (r.status !== 200) return false;
   const incoming = Array.isArray(r.data.tools) ? r.data.tools : [];
@@ -2537,6 +2558,7 @@ async function loadTools() {
   });
   state.node = r.data.node ?? null;
   state.readOnly = r.data.readOnly === true;
+  state.audit = r.data.audit === true;
   updateReadOnly();
   state.pets = Array.isArray(r.data.pets) ? r.data.pets.filter((p) => p && PET_ID.test(str(p.id)) && str(p.name)) : [];
   state.assetPacks = Array.isArray(r.data.assetPacks) ? r.data.assetPacks.filter((p) => p && PET_ID.test(str(p.id)) && Array.isArray(p.images) && p.images.every((id) => PET_ID.test(str(id))) && Array.isArray(p.tile) && p.tile.length === 2 && p.tile.every((n) => Number.isSafeInteger(n) && n > 0)) : [];
@@ -2544,6 +2566,11 @@ async function loadTools() {
   state.serverErrors = Array.isArray(r.data.errors) ? r.data.errors : [];
   renderRail();
   if (state.route.area === "system") renderSystem();
+  if (state.route.area === "audit") {
+    const nodes = auditNodes();
+    if (!auditAvailable() || (staticTransport && !nodes.some(({ id }) => id === state.route.auditNode))) navigate("inbox");
+    else if (previousAuditNodes !== nodes.map(({ id }) => id).join(",")) renderTabs();
+  }
   if (state.route.area === "queues") {
     if (queueTools().length) queuesView.show(queueTools());
     else navigate("inbox");
@@ -2672,7 +2699,7 @@ async function boot() {
     } catch (error) { endSession(String(error.message)); return; }
     state.serve = true;
     await loadTools();
-    if (!readyTools().length) location.hash = hashFor("system");
+    if (!readyTools().length && parseRoute().area !== "audit") location.hash = hashFor("system");
     route();
     state.nextTools = Date.now() + TOOLS_MS;
     state.nextInbox = Date.now() + 1000;

@@ -28,7 +28,7 @@ import {startServer, FRAME_CSP} from ${from("src/server.ts")};
 import {buildStatic, staticCsp, VIEWER_CSP} from ${from("src/static.ts")};
 import {createDemoPlugin} from ${from("test/fixtures/demo-plugin.ts")};
 import {join} from "node:path";
-import {readFileSync,readdirSync} from "node:fs";
+import {mkdirSync,readFileSync,readdirSync,writeFileSync} from "node:fs";
 const scratch=${JSON.stringify(scratch)}, tokens=${JSON.stringify(TOKENS)};
 const calls={a:[],b:[]}; let shellSecrets=0; let policy="", workerPolicy=""; const out=join(scratch,"dist");
 const publicFiles=new Set();
@@ -50,9 +50,12 @@ for(const id of ["a","b"]){
   provider.asset=async({id})=>id==="fixture.txt"?{mime:"text/plain",bytes:new TextEncoder().encode("Plain fixture <script> is text."),name:"fixture.txt"}:originalAsset({id});
   const original=provider.action.bind(provider);
   provider.action=async(input,meta)=>{if(input.action==="probe"){calls[id].push({action:"probe",identity:meta?.identity});return{ok:true,owner:id};}return original(input,meta);};
-  const serve={hostname:"127.0.0.1",port:0,origins:[origin],hosts:[],mode:"bearer",authenticate:async(req)=>req.headers.get("authorization")==="Bearer "+tokens[id]?"fixture:"+id:null};
+  const serve={hostname:"127.0.0.1",port:0,origins:[origin],hosts:[],mode:"bearer",auditView:true,checkToken:(token)=>token===tokens[id],authenticate:async(req)=>req.headers.get("authorization")==="Bearer "+tokens[id]?"fixture:"+id:null};
+  const home=join(scratch,"audit-"+id), logs=join(home,"console","logs");
+  mkdirSync(logs,{recursive:true,mode:0o700});
+  writeFileSync(join(logs,"principal.jsonl"),JSON.stringify({time:"2026-12-02T00:00:00Z",principal:"audit-fixture-"+id,tool:"demo.status",plugin:"demo",outcome:"ok"})+"\\n",{mode:0o600});
   configs[id]=serve;
-  nodes[id]=startServer({plugins:[{tool:"demo",file:"fixture",status:"ready",manifest:plugin.manifest,provider}],version:"static-fixture",pluginsDir:join(scratch,"home"),serve,log:()=>{}});
+  nodes[id]=startServer({plugins:[{tool:"demo",file:"fixture",status:"ready",manifest:plugin.manifest,provider}],version:"static-fixture",home,pluginsDir:join(scratch,"home"),serve,log:()=>{}});
 }
 const built=await buildStatic("a="+nodes.a.origin+",b="+nodes.b.origin,out);policy=staticCsp(built.config);workerPolicy="default-src 'none'; script-src 'self' "+built.config.nodes.map((node)=>node.url).join(" ");
 function scan(dir,prefix=""){for(const entry of readdirSync(dir,{withFileTypes:true})){const relative=prefix+entry.name;if(entry.isDirectory())scan(join(dir,entry.name),relative+"/");else publicFiles.add(relative);}}scan(out);
@@ -148,6 +151,42 @@ export async function runStaticCheck({ browser, root, capture, report, output, f
         report.staticChecks.push({ ...scenario, nodes: ["a", "b"], tools: ["a:demo", "b:demo"], panelOwners: ["a", "b"], auth: "per-node sessionStorage" });
       } catch (error) { add("static-probe-error", `${error.message.slice(0, 800)}; inspect the static fixture and node status in System.`, label); }
       finally { report.findings.push(...errors.map((error) => ({ capture: label, ...error }))); await context.close(); }
+    }
+    for (const width of [375, 768, 1024, 1440]) for (const theme of ["light", "dark"]) for (const textPercent of [100, 200]) {
+      const scenario = { width, theme, textPercent };
+      const context = await browser.newContext({ viewport: { width, height: 1000 }, colorScheme: theme, reducedMotion: "reduce" });
+      try {
+        await seed(context);
+        const page = await context.newPage();
+        page.setDefaultTimeout(8000);
+        await page.goto(fixture.origin);
+        await page.locator('#areas a[href="#/local/a:demo"]').waitFor();
+        if (await page.locator('#areas a[href="#/local/~audit"]').count()) throw new Error("Token-only sessions advertised Audit");
+        for (const id of ["a", "b"]) {
+          const signedIn = await context.request.post(`${fixture.nodes[id]}/login`, {
+            headers: { Origin: fixture.origin }, form: { token: TOKENS[id] }, maxRedirects: 0,
+          });
+          if (signedIn.status() !== 303) throw new Error("Fixture browser sign-in failed");
+        }
+        await page.reload();
+        await page.evaluate(({ theme, textPercent }) => {
+          document.documentElement.dataset.theme = theme;
+          document.documentElement.style.fontSize = `${textPercent}%`;
+        }, scenario);
+        await page.locator('#areas a[href="#/local/~audit"]').click();
+        const audit = page.locator("#view-audit");
+        await audit.getByText("audit-fixture-a", { exact: true }).waitFor();
+        if (await audit.getByRole("button", { name: "Export JSONL" }).count()) throw new Error("H2 exposed the bulk export button");
+        const tabs = page.getByRole("tablist", { name: "Audit nodes" });
+        await tabs.getByRole("tab", { name: "a", exact: true }).focus();
+        await page.keyboard.press("ArrowRight");
+        await audit.getByText("audit-fixture-b", { exact: true }).waitFor();
+        if (await audit.getByText("audit-fixture-a", { exact: true }).count()) throw new Error("Audit retained the previous node's rows");
+        await capture(page, scenario, "static-audit");
+        report.staticChecks.push({ ...scenario, audit: { personOnly: true, nodeTabs: true, exportHidden: true } });
+      } catch (error) {
+        add("static-audit", String(error.message).slice(0, 500), `${width}-${theme}-${textPercent}-static-audit`);
+      } finally { await context.close(); }
     }
     // A separate page keeps the expected blob CSP refusal out of normal console-error reporting.
     const workerContext = await browser.newContext({ viewport: { width: 1024, height: 768 }, reducedMotion: "reduce" });

@@ -55,7 +55,7 @@ export function createStaticTransport(config, onStatus = () => {}) {
       if (headers["X-Acon-Known"] !== undefined || headers["X-Acon-Fresh"] !== undefined) { node.knownOff = true; node.freshOff = true; return request(node, path, body, {}); }
       return failed(node);
     }
-    if (response.status === 401 || (response.status === 403 && data?.readOnly !== true)) {
+    if (response.status === 401 || (response.status === 403 && path !== "/audit" && data?.readOnly !== true)) {
       node.grant = '';
       notify(node, 'unauthorized', 'Authentication refused; enter this node\'s bearer token or sign in to its Access application, then reconnect.');
     } else notify(node, 'online', 'Connected');
@@ -99,6 +99,13 @@ export function createStaticTransport(config, onStatus = () => {}) {
       if (!route) return { status: 404, headers: {}, data: { ok: false, error: 'Unknown node/tool route; reload the static console.' } };
       if (route.node.status !== "online" && route.node.status !== "slow") return { status: 0, headers: {}, data: { ok: false, error: route.node.detail } };
       return request(route.node, route.path, body, headers);
+    },
+    async audit(nodeId, query) {
+      const node = nodes.find((candidate) => candidate.id === nodeId);
+      if (node?.data?.audit !== true || (node.status !== "online" && node.status !== "slow")) {
+        return { status: 403, headers: {}, data: { ok: false, error: "Audit is unavailable on this node. Sign in as a person and check that Audit is enabled." } };
+      }
+      return request(node, "/audit", query);
     },
     resource(path, refs) {
       const route = resolve(path, refs);

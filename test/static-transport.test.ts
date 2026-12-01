@@ -7,6 +7,7 @@ interface Transport {
   nodes: { id: string; status: string }[];
   tools(): Promise<Result>;
   post(path: string, body: object, refs?: Map<string, string>, headers?: Record<string, string>): Promise<Result>;
+  audit(nodeId: string, query: object): Promise<Result>;
   resource(path: string, refs?: Map<string, string>): string;
   setToken(id: string, token: string): void;
 }
@@ -353,4 +354,24 @@ test("static transport accepts older nodes with no cache headers or response-hea
     expect(result.headers).toEqual({});
     expect(result.data).toEqual({ scene: { actors: [] }, sampledAt: "producer-owned" });
   }
+});
+
+test("H2 Audit routes only to the named node that advertises the person capability", async () => {
+  const called: { origin: string; body: unknown; credentials?: RequestCredentials }[] = [];
+  const origin = config.nodes[0]!.url;
+  const { make } = transport((async (input, init) => {
+    const url = new URL(String(input));
+    if (url.pathname === "/session") return Response.json({ resourceToken: "a".repeat(64), expiresIn: 3600000 });
+    if (url.pathname === "/tools") return Response.json({ tools: [], audit: url.origin === origin });
+    called.push({ origin: url.origin, body: JSON.parse(String(init?.body)), credentials: init?.credentials });
+    return Response.json({ ok: false }, { status: 403 });
+  }) as typeof fetch);
+  const client = make(config);
+  await client.tools();
+  expect((await client.audit("b", { limit: 50 })).status).toBe(403);
+  expect((await client.audit("missing", { limit: 50 })).status).toBe(403);
+  expect(called).toEqual([]);
+  expect((await client.audit("a", { limit: 50 })).status).toBe(403);
+  expect(called).toEqual([{ origin, body: { limit: 50 }, credentials: "include" }]);
+  expect(client.nodes[0]!.status).toBe("online");
 });

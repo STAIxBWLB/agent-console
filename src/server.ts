@@ -358,7 +358,7 @@ export function startServer(options: ServerOptions) {
       lastSeen = now();
       if (!serve) armIdle();
       if (serve ? !serve.hosts.includes(req.headers.get("host") ?? "") : req.headers.get("host") !== host) return reject(403, "forbidden host");
-      if (path === "/audit" && serve) return reject(403, "audit is available only in local acon ui; open the local console to view it");
+      if (path === "/audit" && serve && !serve.auditView) return reject(403, "audit is available only in local acon ui; open the local console to view it");
       if (path === "/principal" || path.startsWith("/principal/")) {
         if (!principalEndpoint) return reject(404, "principal routes require authenticated serve mode; configure Access or bearer authentication");
         return principalEndpoint(req);
@@ -383,6 +383,18 @@ export function startServer(options: ServerOptions) {
       const signedIn = checkToken !== undefined && sessions.has(cookieOf(req) ?? "");
       // A resource grant is GET-only. It cannot authenticate JSON, action or session requests.
       const principal = serve ? (resourceGrant?.principal ?? (signedIn ? "bearer" : await serve.authenticate(req))) : null;
+      const auditPerson = async () => {
+        if (serve?.auditView !== true) return false;
+        if (serve.mode === "bearer") return signedIn;
+        if (serve.mode !== "access" || !principal?.startsWith("access:")) return false;
+        try {
+          const identity = await serve.verifyAccess?.(req);
+          return Boolean(identity?.email && !identity.commonName && principal === `access:${identity.sub}`);
+        } catch { return false; }
+      };
+      if (path === "/audit" && serve && !await auditPerson()) {
+        return reject(403, "audit requires a verified person session; sign in through Cloudflare Access as a user or open /login in the node browser");
+      }
       if (serve && principal === null) {
         // A browser opening the console goes to the sign-in form; every other caller keeps the 401. Browsers send
         // Sec-Fetch-Mode only to trustworthy origins, so plain http on a WARP address is recognized by Accept.
@@ -525,7 +537,7 @@ export function startServer(options: ServerOptions) {
       if (path === "/ping") return json({ ok: true });
       if (path === "/tools") {
         await refresh();
-        return json({ ok: true, ...(serve?.readOnly ? { readOnly: true } : {}), node: { id: "local", version: options.version, startedAt, pluginsDir: options.pluginsDir, pluginsError: options.pluginsError }, tools: toolList(), pets: pets.map(({ id, name, description }) => ({ id, name, ...(description ? { description } : {}) })), snapshotCache: snapshots.diagnostics(), assetPacks: assetPacks.map(({ id, name, version, tile, images, models }) => ({ id, name, version, tile, images: Object.keys(images), ...(models ? { models: Object.keys(models) } : {}) })), errors });
+        return json({ ok: true, ...(serve?.readOnly ? { readOnly: true } : {}), ...(await auditPerson() ? { audit: true } : {}), node: { id: "local", version: options.version, startedAt, pluginsDir: options.pluginsDir, pluginsError: options.pluginsError }, tools: toolList(), pets: pets.map(({ id, name, description }) => ({ id, name, ...(description ? { description } : {}) })), snapshotCache: snapshots.diagnostics(), assetPacks: assetPacks.map(({ id, name, version, tile, images, models }) => ({ id, name, version, tile, images: Object.keys(images), ...(models ? { models: Object.keys(models) } : {}) })), errors });
       }
       const entry = pluginEntry();
       if (!entry) return unknownTool();
