@@ -45,6 +45,10 @@ export interface ConsolePanelManifest {
     space?: boolean;
     /** Space snapshot reuse for 0-60000 ms; absent uses the poll-derived default. */
     spaceMaxAgeMs?: number;
+    /** Console-only snapshot({panel: "queues", queueId?, cursor?}) returns QueueSnapshot. */
+    queues?: boolean;
+    /** Queue snapshot reuse for 0-60000 ms; absent uses the poll-derived default. */
+    queuesMaxAgeMs?: number;
     /** Principal-only tools; never dispatched through the person snapshot/action ports (#88). */
     principal?: { tools: PrincipalTool[] };
   };
@@ -74,13 +78,14 @@ export interface ConsoleContext {
   /**
    * What this console renders beyond api 1's base (#27); set by the console, absent in older consoles. Send verb
    * `form`s only with "inbox.form" and `result` items only with "inbox.result"; "action.meta" means action() gets `meta`.
+   * "queues.v1" advertises the console-only QueueSnapshot contract.
    * "principal" advertises separate principal ports, bounded public results and console-built meta.actor.
    */
   features?: readonly string[];
 }
 
 /** Features this console advertises in ConsoleContext.features. */
-export const CONSOLE_FEATURES = ["inbox.form", "inbox.result", "action.meta", "principal"] as const;
+export const CONSOLE_FEATURES = ["inbox.form", "inbox.result", "action.meta", "principal", "queues.v1"] as const;
 
 /** Who acted, built by the console from the verified session; the page cannot set it (#27). */
 export interface ActionMeta {
@@ -180,6 +185,25 @@ export interface VerbForm {
 
 /** Answers by question id: chosen option ids, and the "Other" text when given. */
 export type InboxAnswers = Record<string, { selected: string[]; other?: string }>;
+
+/** An annotation item routed to its owning plugin's action port. Sections carry text only. */
+export interface QueueItem {
+  id: string;
+  at: string;
+  title: string;
+  summary?: string;
+  provenance?: { label: string; value: string; at?: string }[];
+  sections?: { title: string; body: string; open?: boolean }[];
+  reviewDoc?: ReviewDoc;
+  form: VerbForm;
+  submitAction: string;
+}
+
+/** A catalog and optional active page. Limits: 20 queues, 100 items and 256 KiB of UTF-8 JSON. */
+export type QueueSnapshot = {
+  queues: { id: string; title: string; remaining: number; total?: number; hint?: string }[];
+  active?: { queueId: string; items: QueueItem[]; nextCursor?: string };
+};
 
 export interface SearchHit {
   id: string;

@@ -30,7 +30,8 @@ export function snapshotMaxAge(manifest: ConsolePanelManifest, panel: string): n
   const declared = manifest.panels.find((item) => item.id === panel);
   const configured = declared ? declared.maxAgeMs
     : panel === "inbox" && manifest.capabilities?.inbox ? manifest.capabilities.inboxMaxAgeMs
-    : panel === "space" && manifest.capabilities?.space === true ? manifest.capabilities.spaceMaxAgeMs : undefined;
+    : panel === "space" && manifest.capabilities?.space === true ? manifest.capabilities.spaceMaxAgeMs
+    : panel === "queues" && manifest.capabilities?.queues === true ? manifest.capabilities.queuesMaxAgeMs : undefined;
   return configured ?? Math.min((manifest.pollMs ?? 5000) / 2, 2000);
 }
 

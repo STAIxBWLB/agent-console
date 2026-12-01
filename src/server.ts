@@ -10,6 +10,7 @@ import { ACTION_ID, type ActionMeta, type ActionResult } from "./contract.ts";
 import { ASSET_TYPES, assetResultProblems, dispatchConsoleSnapshot, dispatchConsoleAction, declaresPanel, TimeoutError, withTimeout, type PluginEntry } from "./plugins.ts";
 import type { PetPackage } from "./pets.ts";
 import { readValidatedImage, readValidatedModel, type AssetPack } from "./assets.ts";
+import { readQueueSnapshot } from "./queue-snapshot.ts";
 import { sanitizeSpaceScene } from "./space.ts";
 import type { ServeOptions } from "./serve.ts";
 
@@ -216,6 +217,14 @@ export function startServer(options: ServerOptions) {
       const limit = input.limit ?? 10;
       if (typeof limit !== "number" || !Number.isSafeInteger(limit) || limit < 1 || limit > 10) return reject(400, "limit must be 1-10");
     }
+    const queues = panel === "queues" && caps.queues === true;
+    const { queueId, cursor } = input;
+    if (queues && queueId !== undefined && (typeof queueId !== "string" || !queueId.trim())) {
+      return reject(400, "queueId is invalid; use a nonempty id from the queue catalog");
+    }
+    if (queues && cursor !== undefined && (typeof cursor !== "string" || !cursor.trim() || queueId === undefined)) {
+      return reject(400, "cursor is invalid; use nextCursor with its queueId");
+    }
     try {
       if (fresh === "1") snapshots.invalidateTool(entry.tool);
       const request = { ...input, after, panel };
@@ -223,6 +232,7 @@ export function startServer(options: ServerOptions) {
         ttlMs: snapshotMaxAge(entry.manifest!, panel), load: async () => {
           const result = await call(entry.tool, "snapshot", () => dispatchConsoleSnapshot(entry, request));
           if (!result || typeof result !== "object" || Array.isArray(result)) throw new Error("snapshot must return an object");
+          if (queues) return readQueueSnapshot(result, { actions: caps.actions, queueId: typeof queueId === "string" ? queueId : undefined });
           if (result.ok === false || panel !== "space" || caps.space !== true) return result;
           const cursor = Number.isSafeInteger(result.cursor) && (result.cursor as number) >= 0 ? { cursor: result.cursor } : {};
           // A Space cursor-only reply carries no scene to project. Keep its bounded transport fields.

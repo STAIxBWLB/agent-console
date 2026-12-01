@@ -6,6 +6,14 @@
 
 - Pin `@staix/cli-output` to 0.1.5 so a stray escape before an astral character cannot leave a lone surrogate in terminal output. Exercise the published width, empty-style, and escape fixtures.
 
+### Added
+
+- Add bounded annotation queue snapshots and conformance checks to contract API 1. Label submissions use the existing authenticated action route (#147 T1).
+
+### Compatibility
+
+- 0.4.x N-1 targets 0.3.0. Plugin API: existing plugins retain their snapshot and action behavior. 0.3.0 does not advertise `queues.v1`. Routes: queue snapshots opt into the existing console snapshot route; action and principal routes retain their previous behavior. Manifest files: `capabilities.queues` and `queuesMaxAgeMs` are optional and ignored by 0.3.0.
+
 ## [0.3.0] - 2026-12-01
 
 ### Changed
