@@ -1,7 +1,7 @@
 import { expect, test } from "bun:test";
 import { readFileSync, readdirSync } from "node:fs";
 import { dirname, join } from "node:path";
-import { Report, errorLine, errorSpans, lineSpans, markerCell, paint, resolveColor, terminalText, wrap, wrapSpans, type MarkerName } from "@staix/cli-output";
+import { Report, cellWidth, errorLine, errorSpans, lineSpans, markerCell, paint, resolveColor, terminalText, wrap, wrapSpans, type MarkerName } from "@staix/cli-output";
 
 // Exercise every fixture shipped by the installed, pinned package, not a local copy.
 const root = dirname(dirname(Bun.resolveSync("@staix/cli-output", import.meta.dir)));
@@ -23,6 +23,7 @@ for (const item of read("error-line.json")) test(`shared error ${item.id}`, () =
   expect(spans.map((line) => paint(line, true))).toEqual(item.colored);
 });
 for (const item of read("text.json")) test(`shared text ${item.id}`, () => expect(terminalText(item.input, item.options)).toBe(item.expected));
+for (const item of read("width.json")) test(`shared width ${item.id}`, () => expect(cellWidth(item.text)).toBe(item.cells));
 for (const item of read("wrap.json")) test(`shared wrap ${item.id}`, () => {
   expect(wrap(item.input, item.columns, item.hang, undefined, undefined, item.split)).toEqual(item.expected);
 });
@@ -57,6 +58,6 @@ for (const file of readdirSync(join(fixtures, "report")).filter((name) => name.e
   });
 }
 test("all installed v1 fixture files are exercised", () => {
-  expect(readdirSync(fixtures).sort()).toEqual(["color.json", "error-line.json", "markers.json", "report", "span-wrap.json", "text.json", "wrap.json"]);
-  expect(readdirSync(join(fixtures, "report")).sort()).toEqual(["compat.json", "configurable.json", "consumer.json", "golden-ascii.json", "golden.json", "legacy-split.json", "next-30.json", "next-80.json", "quote-chunks-12.json", "quote-chunks-16.json", "streaming.json", "table-clipping.json", "table-compat.json", "table-options.json", "table.json", "whole-path-bullet.json", "whole-url-table.json"]);
+  expect(readdirSync(fixtures).sort()).toEqual(["color.json", "error-line.json", "markers.json", "report", "span-wrap.json", "text.json", "width.json", "wrap.json"]);
+  expect(readdirSync(join(fixtures, "report")).sort()).toEqual(["compat.json", "configurable.json", "consumer.json", "empty-style.json", "golden-ascii.json", "golden.json", "legacy-split.json", "next-30.json", "next-80.json", "quote-chunks-12.json", "quote-chunks-16.json", "streaming.json", "table-clipping.json", "table-compat.json", "table-options.json", "table.json", "whole-path-bullet.json", "whole-url-table.json"]);
 });
