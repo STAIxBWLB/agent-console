@@ -81,6 +81,10 @@ export function createSpaceTeam(root, host) {
     if (inboxMarks.length) badges.append(element("span", { class: "space-team-badge", text: markLabel(inboxMarks, "inbox") }));
     if (approvalMarks.length) badges.append(element("span", { class: "space-team-badge space-team-badge-approval", text: markLabel(approvalMarks, "approval") }));
 
+    for (const mark of marks) {
+      if (mark.kind === "activity") badges.append(element("span", { class: "space-team-badge", text: `Activity: ${mark.text}` }));
+    }
+
     button.append(avatar, identity, state, details, badges);
     return button;
   }

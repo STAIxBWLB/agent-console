@@ -193,6 +193,12 @@ export interface SearchHit {
 /** A GitHub issue or pull request a Space card refers to; `repo` is `owner/name`, `number` a positive safe integer. */
 export interface SpaceCardRef { kind: "issue" | "pr"; repo: string; number: number }
 
+export const SPACE_ACTIVITY_VALUES = Object.freeze(["files", "shell", "network", "hub", "memory", "agents", "model", "unknown"] as const);
+
+export type SpaceMark =
+  | { kind: "approval" | "inbox" | "paused" | "mode"; text: string }
+  | { kind: "activity"; text: (typeof SPACE_ACTIVITY_VALUES)[number] };
+
 /** Public collaboration facts, never message bodies, task details, paths or symbols. */
 export interface SpaceScene {
   groups?: { id: string; title: string }[];
@@ -203,7 +209,7 @@ export interface SpaceScene {
     roles?: string[];
     /** ISO time of the last state change. */
     since?: string;
-    marks?: { kind: "approval" | "inbox" | "paused" | "mode"; text: string }[];
+    marks?: SpaceMark[];
     link: { panel: string; params?: Record<string, string> };
   }[];
   zones: { id: string; title: string; kind?: "queue" | "work" | "review" | "done"; count: number; group?: string }[];

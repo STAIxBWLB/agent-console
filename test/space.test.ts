@@ -1,3 +1,4 @@
+import legacyScene from "./fixtures/space-0.2.0.json";
 import { describe, expect, test } from "bun:test";
 import { sanitizeSpaceScene, spaceSceneProblems } from "../src/space.ts";
 import { createDemoPlugin } from "./fixtures/demo-plugin.ts";
@@ -13,6 +14,24 @@ async function scene() {
 }
 
 describe("SpaceScene public contract", () => {
+  test("preserves a 0.2.0 scene with legacy marks and actors without marks", () => {
+    expect(spaceSceneProblems(legacyScene)).toEqual([]);
+    expect<unknown>(sanitizeSpaceScene(legacyScene).scene).toEqual(legacyScene);
+  });
+
+  test("accepts only exact activity values in validation and transport", () => {
+    const valid = ["files", "shell", "network", "hub", "memory", "agents", "model", "unknown"]
+      .map((text) => ({ kind: "activity", text }));
+    const invalid = ["working on files", "/tmp/file", "bun test", "https://example.com", "Files", "files ", "", ["files"], null, undefined]
+      .map((text) => ({ kind: "activity", text }));
+    const input = { ...legacyScene, actors: [{ ...legacyScene.actors[0]!, marks: valid }] };
+    expect(spaceSceneProblems(input)).toEqual([]);
+    expect<unknown>(sanitizeSpaceScene(input).scene).toEqual(input);
+    const mixed = { ...input, actors: [{ ...input.actors[0]!, marks: [...valid, ...invalid] }] };
+    expect(spaceSceneProblems(mixed)).toEqual(invalid.map((_, index) =>
+      `scene.actors[0].marks[${valid.length + index}].text must be files | shell | network | hub | memory | agents | model | unknown`));
+    expect<unknown>(sanitizeSpaceScene(mixed).scene).toEqual(input);
+  });
   test("the registered suite rejects a private field with its exact public path", () => {
     const run = Bun.spawnSync([process.execPath, "test", join(import.meta.dir, "fixtures", "private-space-conformance.ts")], { stdout: "pipe", stderr: "pipe" });
     const output = run.stdout.toString() + run.stderr.toString();
