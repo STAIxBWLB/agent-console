@@ -3,12 +3,18 @@ import { closeSync, constants, fstatSync, lstatSync, mkdirSync, openSync, readFi
 import { isAbsolute, join } from "node:path";
 import { ACTION_ID, TOOL_ID } from "./contract.ts";
 import { dispatchPrincipalAction, TimeoutError, withTimeout, type PluginEntry } from "./plugins.ts";
+import { argumentError } from "./principal-schema.ts";
 import { isPlainObject, PUBLIC_CAPS } from "./public.ts";
 import type { ServeOptions } from "./serve.ts";
 
 export const PRINCIPAL_INPUT_MAX = 64 * 1024;
 export const PRINCIPAL_OUTPUT_MAX = 256 * 1024;
 export const MCP_VERSION = "2025-11-25";
+const STATELESS_MCP_VERSION = "2026-07-28";
+const VERSION_KEY = "io.modelcontextprotocol/protocolVersion";
+const CAPABILITIES_KEY = "io.modelcontextprotocol/clientCapabilities";
+const SERVER_INFO_KEY = "io.modelcontextprotocol/serverInfo";
+const NO_CACHE = { ttlMs: 0, cacheScope: "private" } as const;
 const VERSIONS = ["2025-03-26", "2025-06-18", MCP_VERSION];
 const HEADERS = { "Content-Type": "application/json", "Cache-Control": "no-store", "X-Content-Type-Options": "nosniff" };
 export interface PrincipalRecord {
@@ -246,7 +252,10 @@ export function createPrincipalEndpoint(options: PrincipalEndpointOptions): (req
     try { options.log(message); } catch { /* A failed diagnostic sink never grants identity. */ }
   };
   const states = new Map<string, { start: number; count: number; active: number }>();
-  const respond = (id: unknown, value: { result?: unknown; error?: { code: number; message: string } }, status = 200, overflowMessage = "principal response exceeds 256 KiB; reduce declared tools, descriptions or response metadata before retrying") => {
+  const serverInfo = { name: "agent-console-principal", version: options.version };
+  const capabilities = { tools: { listChanged: false } };
+  const complete = (result: Record<string, unknown>) => ({ resultType: "complete", ...result, _meta: { [SERVER_INFO_KEY]: serverInfo } });
+  const respond = (id: unknown, value: { result?: unknown; error?: { code: number; message: string; data?: unknown } }, status = 200, overflowMessage = "principal response exceeds 256 KiB; reduce declared tools, descriptions or response metadata before retrying") => {
     let body = JSON.stringify({ jsonrpc: "2.0", id, ...value });
     if (Buffer.byteLength(body) > PRINCIPAL_OUTPUT_MAX) {
       status = 502;
@@ -255,8 +264,8 @@ export function createPrincipalEndpoint(options: PrincipalEndpointOptions): (req
     return new Response(body, { status, headers: HEADERS });
   };
   const failures = new WeakSet<Response>();
-  const error = (id: unknown, code: number, message: string, status = 200) => {
-    const response = respond(id, { error: { code, message } }, status);
+  const error = (id: unknown, code: number, message: string, status = 200, data?: unknown) => {
+    const response = respond(id, { error: { code, message, ...(data === undefined ? {} : { data }) } }, status);
     failures.add(response);
     return response;
   };
@@ -280,26 +289,54 @@ export function createPrincipalEndpoint(options: PrincipalEndpointOptions): (req
       const accept = req.headers.get("accept") ?? "";
       if (!accept.includes("application/json") || !accept.includes("text/event-stream")) return error(null, -32600, "MCP Accept types are missing; send Accept: application/json, text/event-stream", 406);
       const protocol = req.headers.get("mcp-protocol-version");
-      if (protocol && !VERSIONS.includes(protocol)) return error(null, -32600, "unsupported MCP version; initialize with protocolVersion 2025-11-25 and use that MCP-Protocol-Version header", 400);
+      const unsupportedHeader = Boolean(protocol && protocol !== STATELESS_MCP_VERSION && !VERSIONS.includes(protocol));
+      const legacyVersionError = () => error(null, -32600, "unsupported MCP version; initialize with protocolVersion 2025-11-25 and use that MCP-Protocol-Version header", 400);
       let rpc: unknown;
       try { rpc = await readBoundedJson(req, PRINCIPAL_INPUT_MAX, true); }
-      catch (e) { return error(null, -32700, (e as BodyError).message, (e as BodyError).status ?? 400); }
-      if (!isPlainObject(rpc) || rpc.jsonrpc !== "2.0" || typeof rpc.method !== "string") return error(null, -32600, "invalid JSON-RPC request; send one object with jsonrpc 2.0, method and id", 400);
-      if (!("id" in rpc)) return rpc.method === "notifications/initialized" ? new Response(null, { status: 202, headers: HEADERS }) : error(null, -32600, "unsupported notification; send a request with an id or notifications/initialized", 400);
+      catch (e) { return unsupportedHeader ? legacyVersionError() : error(null, -32700, (e as BodyError).message, (e as BodyError).status ?? 400); }
+      if (!isPlainObject(rpc) || rpc.jsonrpc !== "2.0" || typeof rpc.method !== "string") return unsupportedHeader ? legacyVersionError() : error(null, -32600, "invalid JSON-RPC request; send one object with jsonrpc 2.0, method and id", 400);
+      const meta = isPlainObject(rpc.params) && isPlainObject(rpc.params._meta) ? rpc.params._meta : undefined;
+      // HTTP has no negotiated connection era. Discovery, the new header, or either reserved metadata key opts in for this POST.
+      const stateless = rpc.method === "server/discover" || protocol === STATELESS_MCP_VERSION ||
+        (meta !== undefined && (Object.hasOwn(meta, VERSION_KEY) || Object.hasOwn(meta, CAPABILITIES_KEY)));
+      if (!stateless && unsupportedHeader) return legacyVersionError();
+      if (!("id" in rpc)) return !stateless && rpc.method === "notifications/initialized" ? new Response(null, { status: 202, headers: HEADERS }) : error(null, -32600, stateless ? "stateless requests require an id; send a JSON-RPC request with an id" : "unsupported notification; send a request with an id or notifications/initialized", 400);
       const id = rpc.id;
       if (!(typeof id === "string" || (typeof id === "number" && Number.isFinite(id)))) return error(null, -32600, "invalid request id; use a string or finite number", 400);
       const params = rpc.params === undefined ? {} : rpc.params;
       if (!isPlainObject(params)) return error(id, -32602, "params must be an object; send named MCP parameters");
-      if (rpc.method === "initialize") {
-        if (typeof params.protocolVersion !== "string") return error(id, -32602, "protocolVersion is missing; initialize with 2025-11-25");
-        return respond(id, { result: { protocolVersion: VERSIONS.includes(params.protocolVersion) ? params.protocolVersion : MCP_VERSION, capabilities: { tools: { listChanged: false } }, serverInfo: { name: "agent-console-principal", version: options.version } } });
+      if (stateless) {
+        if (rpc.method === "initialize") return error(id, -32601, `stateless MCP ${STATELESS_MCP_VERSION} does not initialize; send server/discover or a tool request with _meta`);
+        const requested = meta?.[VERSION_KEY];
+        if (typeof requested !== "string") return error(id, -32602, `Stateless requests require _meta["${VERSION_KEY}"] as a string`);
+        if (!isPlainObject(meta?.[CAPABILITIES_KEY])) return error(id, -32602, `Stateless requests require _meta["${CAPABILITIES_KEY}"] as an object`);
+        if (requested !== STATELESS_MCP_VERSION) return error(id, -32022, "Unsupported protocol version; use a stateless revision listed in error.data.supported", 200, { supported: [STATELESS_MCP_VERSION], requested });
+        if (rpc.method === "server/discover") {
+          if (Object.keys(params).some((key) => key !== "_meta")) return error(id, -32602, "invalid discovery parameters; send only _meta in params");
+          return respond(id, { result: complete({ supportedVersions: [STATELESS_MCP_VERSION], capabilities, ...NO_CACHE }) });
+        }
+        if (rpc.method !== "tools/list" && rpc.method !== "tools/call") return error(id, -32601, "stateless MCP method is not supported; use server/discover, tools/list or tools/call");
+        if (rpc.method === "tools/list" && (Object.keys(params).some((key) => key !== "_meta" && key !== "cursor") || (params.cursor !== undefined && params.cursor !== null))) {
+          return error(id, -32602, "invalid tool listing arguments; this catalog returns one page, so omit cursor and send only _meta");
+        }
+        if (rpc.method === "tools/call" && (typeof params.name !== "string" || Object.keys(params).some((key) => !["_meta", "name", "arguments"].includes(key)))) {
+          return error(id, -32602, "invalid tool call; send name, _meta and optional arguments");
+        }
+      } else {
+        if (rpc.method === "initialize") {
+          if (typeof params.protocolVersion !== "string") return error(id, -32602, "protocolVersion is missing; initialize with 2025-11-25");
+          return respond(id, { result: { protocolVersion: VERSIONS.includes(params.protocolVersion) ? params.protocolVersion : MCP_VERSION, capabilities, serverInfo } });
+        }
+        if (rpc.method === "ping") return respond(id, { result: {} });
+        if (rpc.method !== "tools/list" && rpc.method !== "tools/call") return error(id, -32601, "MCP method is not supported; use initialize, tools/list or tools/call");
       }
-      if (rpc.method === "ping") return respond(id, { result: {} });
-      if (rpc.method !== "tools/list" && rpc.method !== "tools/call") return error(id, -32601, "MCP method is not supported; use initialize, tools/list or tools/call");
       const plugins = await options.getPlugins();
       const declared = plugins.filter((p) => p.status === "ready" && p.manifest?.capabilities?.principal).flatMap((plugin) => plugin.manifest!.capabilities!.principal!.tools.map((tool) => ({ plugin, tool })));
       const allowed = declared.filter(({ tool }) => principal!.tools.includes(tool.name) && (!options.serve.readOnly || tool.readOnly));
-      if (rpc.method === "tools/list") return respond(id, { result: { tools: allowed.map(({ tool }) => ({ name: tool.name, description: tool.description, inputSchema: tool.inputSchema, annotations: { readOnlyHint: tool.readOnly } })) } });
+      if (rpc.method === "tools/list") {
+        const tools = allowed.map(({ tool }) => ({ name: tool.name, description: tool.description, inputSchema: tool.inputSchema, annotations: { readOnlyHint: tool.readOnly } }));
+        return respond(id, { result: stateless ? complete({ tools, ...NO_CACHE }) : { tools } });
+      }
       const selection = allowed.find(({ tool }) => tool.name === params.name);
       const known = declared.find(({ tool }) => tool.name === params.name);
       attempt.tool = known?.tool.name ?? null;
@@ -308,11 +345,19 @@ export function createPrincipalEndpoint(options: PrincipalEndpointOptions): (req
       const args = params.arguments === undefined ? {} : params.arguments;
       if (!isPlainObject(args)) return error(id, -32602, "tool arguments must be an object; follow the declared inputSchema");
       if (["confirmed", "fingerprint", "confirmToken"].some((key) => key in args)) return error(id, -32602, "principal arguments contain person confirmation fields; remove confirmed, fingerprint and confirmToken and request person approval through the console");
+      if (stateless) {
+        const invalid = argumentError(args, selection.tool.inputSchema);
+        if (invalid) {
+          attempt.outcome = "error";
+          return respond(id, { result: complete({ isError: true, content: [{ type: "text", text: invalid }] }) });
+        }
+      }
       const running = Promise.resolve().then(() => dispatchPrincipalAction(selection.plugin, { principal: principal.id, tool: selection.tool.name, input: args }, "local"));
       try {
         const result = await withTimeout(running, options.callMs, "principal tool");
         attempt.outcome = result.ok ? "ok" : "error";
-        const response = respond(id, { result: { content: [{ type: "text", text: JSON.stringify(result) }], structuredContent: result, isError: !result.ok } }, 200, "principal tool output exceeds 256 KiB after execution and was discarded; outcome may be unknown; check the tool execution status before retrying");
+        const content = { content: [{ type: "text", text: JSON.stringify(result) }], structuredContent: result, isError: !result.ok };
+        const response = respond(id, { result: stateless ? complete(content) : content }, 200, "principal tool output exceeds 256 KiB after execution and was discarded; outcome may be unknown; check the tool execution status before retrying");
         if (response.status === 502) attempt.outcome = "output-limit";
         return response;
       } catch (failure) {

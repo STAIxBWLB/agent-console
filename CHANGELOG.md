@@ -12,9 +12,11 @@
 
 - Add the Queues view for batch labeling with evidence, keyboard controls, progress, session skips and plugin-provided undo (#147 T2).
 
+- Support stateless MCP `2026-07-28` on `POST /principal/mcp`, including discovery, request-scoped metadata and tool argument diagnostics (#148 T1).
+
 ### Compatibility
 
-- 0.4.x N-1 targets 0.3.0. Plugin API: existing plugins retain their snapshot and action behavior. 0.3.0 does not advertise `queues.v1`. Routes: queue snapshots opt into the existing console snapshot route; action and principal routes retain their previous behavior. Manifest files: `capabilities.queues` and `queuesMaxAgeMs` are optional and ignored by 0.3.0.
+- 0.4.x N-1 targets 0.3.0. Plugin API: existing plugins retain their snapshot and action behavior. 0.3.0 does not advertise `queues.v1`. Routes: queue snapshots opt into the existing console snapshot route; actions and initialize-era principal requests retain their previous behavior. Stateless principal requests require a console that advertises `2026-07-28`. Manifest files: `capabilities.queues` and `queuesMaxAgeMs` are optional and ignored by 0.3.0.
 
 ## [0.3.0] - 2026-12-01
 
