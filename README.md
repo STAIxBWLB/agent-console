@@ -5,7 +5,7 @@
 Status: H0 (`acon ui`, local mode) and H1 (`acon serve`, an authenticated resident node). agent-hub, agent-mem, vault-mem and agent-research register their plugins (table below); a fixture plugin in `test/fixtures/` shows the contract. H2 (`acon build --static`) serves a credential-free shell over independently authenticated H1 nodes.
 
 <!-- facts:package -->
-- Package `@staix/agent-console` 0.3.0, command `acon`. Install: `bun add -g @staix/agent-console`.
+- Package `@staix/agent-console` 0.4.0, command `acon`. Install: `bun add -g @staix/agent-console`.
 - Requires Bun >=1.4.4 (`engines.bun`).
 - Library exports: `@staix/agent-console` (`src/contract.ts`), `@staix/agent-console/contract` (`src/contract.ts`), `@staix/agent-console/conformance` (`src/conformance.ts`), `@staix/agent-console/visual-cases` (`src/visual-cases.ts`).
 - Plugin contract api: 1.
@@ -346,7 +346,6 @@ Run `bun scripts/perf-snapshots.ts` to load registered plugins and print cold an
 ### Annotation queues
 
 Queues appears in the rail when a ready tool offers annotation queues. Choose a queue, inspect the item evidence and save a label to advance. Within the view, use `1`–`8` for the focused question, Enter to submit, `j`/`k` to move and `s` to skip for this session. When the tool offers undo, use its toast button or press `u` within 10 seconds. A refused label keeps your answers. Read-only nodes still show the queue and its evidence.
-
 
 Declare `capabilities.queues: true` and check `ctx.features?.includes("queues.v1")` before using the queue contract. The authenticated console snapshot route calls `snapshot({panel: "queues", after, queueId?, cursor?})`. This opts the plugin into a console-only read without adding a navigation panel or a `capabilities.reads` entry. A manifest enabling the capability must keep `queues` out of both lists. Existing plugins that use that id without enabling the capability keep their current behavior. Principal snapshots cannot read an opted-in queue.
 
