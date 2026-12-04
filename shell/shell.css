@@ -215,6 +215,7 @@ button.link { padding: 0; border: 0; background: none; text-decoration: underlin
 .row-sub { color: var(--acon-text-2); font-size: var(--acon-text-sm); white-space: normal; }
 .row-verbs { display: flex; flex-wrap: wrap; gap: var(--acon-space-2); flex: none; max-width: 100%; }
 .row:not(.selected) .btn.primary:not(.danger) { border-color: var(--acon-line-control); background: var(--acon-surface); color: var(--acon-accent-text); }
+#view-inbox .row:not(.selected, :hover, :has(:focus-visible)) .row-verbs .btn.danger { border-color: var(--acon-line-control); background: var(--acon-surface); color: var(--acon-err); }
 .empty { margin-top: var(--acon-space-5); padding: var(--acon-space-5); border: 1px dashed var(--acon-line-2); border-radius: var(--acon-radius-3); color: var(--acon-text-2); }
 .empty strong { display: block; color: var(--acon-text); margin-bottom: var(--acon-space-1); }
 
@@ -354,6 +355,8 @@ button.link { padding: 0; border: 0; background: none; text-decoration: underlin
 .list li { display: flex; flex-wrap: wrap; align-items: baseline; gap: 6px var(--acon-space-2); padding-bottom: var(--acon-space-2); border-bottom: 1px solid var(--acon-line); }
 .list li:last-child { border-bottom: 0; padding-bottom: 0; }
 .list .meta { color: var(--acon-text-2); }
+.snapshot-cache > summary { align-content: center; min-height: 44px; font-weight: 650; cursor: pointer; }
+.snapshot-cache .ui-table-block { margin-top: var(--acon-space-2); }
 /* The container paints the one-pixel gaps, and each row fills the available width. */
 .segmented { display: inline-flex; flex-wrap: wrap; gap: 1px; max-width: 100%; background: var(--acon-line-control); border: 1px solid var(--acon-line-control); border-radius: var(--acon-radius-2); overflow: hidden; }
 .segmented button { flex: 1 0 auto; min-width: 0; max-width: 100%; min-height: 32px; padding: 0 12px; border: 0; background: var(--acon-surface); cursor: pointer; }
@@ -618,12 +621,14 @@ body.pip { margin: 0; overflow-y: auto; }
 /* Space uses the whole main area; its scene remains an independently bounded scroller. */
 #view-space { max-width: none; width: 100%; min-width: 0; }
 .space-header { padding-bottom: var(--acon-space-3); background: var(--acon-bg); border-bottom: 1px solid var(--acon-line); }
-.space-header-controls, .space-summary, .space-section-tabs, .space-project-label { display: flex; flex-wrap: wrap; align-items: center; gap: var(--acon-space-2); min-width: 0; }
+.space-header > .lead { margin-bottom: var(--acon-space-2); }
+.space-header-controls, .space-summary, .space-project-label { display: flex; flex-wrap: wrap; align-items: center; gap: var(--acon-space-2); min-width: 0; }
 .space-header-controls { justify-content: space-between; margin-top: var(--acon-space-3); }
-.space-summary .btn, .space-section-tabs .btn { min-height: 44px; }
-.space-project-label select { min-height: 44px; max-width: 100%; min-width: 0; }
+.space-summary .btn, .space-section-tabs button { min-height: 44px; }
+.space-section-tabs button:focus-visible { outline-offset: -3px; }
+.space-project-label select { min-height: 44px; max-width: 100%; min-width: 0; padding: 0 var(--acon-space-2); border: 1px solid var(--acon-line-control); border-radius: var(--acon-radius-2); background: var(--acon-surface); color: var(--acon-text); font: inherit; }
 .space-project-label { max-width: 100%; }
-.space-summary [aria-pressed="true"], .space-section-tabs [aria-pressed="true"] { color: var(--acon-accent-text); background: var(--acon-accent-soft); border-color: var(--acon-accent); }
+.space-summary [aria-pressed="true"] { color: var(--acon-accent-text); background: var(--acon-accent-soft); border-color: var(--acon-accent); }
 #view-space:not([data-space-section="room"]) .space-view-bar, #view-space:not([data-space-section="room"]) .space-selection, #view-space:not([data-space-section="room"]) .space-view-notice { display: none; }
 
 /* Private Space Team renderer and agent detail surface. */
@@ -723,6 +728,9 @@ body.pip { margin: 0; overflow-y: auto; }
 /* Each Board row owns its horizontal scroll; the page remains fluid. */
 .space-board, .space-board-group { min-width: 0; max-width: 100%; }
 .space-board-group { margin-bottom: var(--acon-space-5); }
+.space-board-group-summary > summary { align-content: center; min-height: 44px; padding: var(--acon-space-2); border: 1px solid var(--acon-line); border-radius: var(--acon-radius-2); background: var(--acon-surface); cursor: pointer; }
+.space-board-group-summary > summary .sub { margin-inline-start: var(--acon-space-2); }
+.space-board-group-summary > .space-board-columns { margin-top: var(--acon-space-2); }
 .space-board-group > h2 { font-size: var(--acon-text-lg); overflow-wrap: anywhere; }
 .space-board-columns { display: grid; grid-auto-flow: column; grid-auto-columns: minmax(220px, 1fr); gap: var(--acon-space-3); overflow-x: auto; max-width: 100%; padding: var(--acon-space-1); align-items: start; }
 .space-board-column { min-width: 0; padding: var(--acon-space-3); border: 1px solid var(--acon-line); border-radius: var(--acon-radius-3); background: var(--acon-surface); }
@@ -821,7 +829,8 @@ main:has(> #view-space[data-space-section="room"]:not([hidden])) { display: flex
 /* Keep Room chrome readable at 200% text without consuming the scene viewport.
    The bottom navigation remains outside the column on phones. */
 #view-space[data-space-section="room"] .space-summary .btn,
-#view-space[data-space-section="room"] .space-section-tabs .btn,
+#view-space[data-space-section="room"] .space-section-tabs,
+#view-space[data-space-section="room"] .space-project-label,
 #view-space[data-space-section="room"] .space-view-bar { font-size: var(--acon-text-sm); }
 #view-space[data-space-section="room"] .space-view-bar .btn { font-size: inherit; }
 #view-space[data-space-section="room"] .space-selection { position: absolute; z-index: var(--shell-z-raised); left: 0; right: 0; bottom: var(--acon-space-2); padding: var(--acon-space-2); border: 1px solid var(--acon-line); border-radius: var(--acon-radius-2); background: var(--acon-surface); pointer-events: none; }
