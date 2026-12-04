@@ -38,7 +38,7 @@ export function createSpaceBoard(root, host) {
     const article = h("article", { class: "space-board-item", "data-tone": tone });
     article.append(h("button", { type: "button", class: "space-board-card", "data-board-card": card.id,
       "data-board-focus": `card:${card.id}`, onclick: () => host.navigate(card.link.tool, card.link.panel, card.link.params) },
-    h("strong", { text: card.title }), h("span", { class: "space-board-tone", text: tone })));
+    h("strong", { text: card.title }), tone === "neutral" ? null : h("span", { class: "space-board-tone", text: tone })));
     const chips = refChips(h, card.refs, "data-board-focus", `ref:${card.id}`);
     if (chips.length) article.append(h("p", { class: "space-refs" }, ...chips));
     if (owner) article.append(h("button", { type: "button", class: "space-board-owner", "data-space-actor": owner.id,

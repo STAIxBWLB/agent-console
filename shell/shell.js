@@ -2371,11 +2371,14 @@ function snapshotCacheCard() {
     return h("div", {},
       h("h3", { class: "card-sub", text: cache.id }),
       h("p", { class: "sub", text: `${fmtNum(number(cache.entries))} entries · ${fmtNum(number(cache.bytes) / 1024)} KiB in memory` }),
-      metrics.length ? h("ul", { class: "list" }, metrics.map((metric) => h("li", {},
-        h("strong", { text: `${str(metric.tool)} / ${str(metric.panel)}` }),
-        h("span", { class: "meta", text: str(metric.namespace) }),
-        h("span", { text: `${fmtNum(number(metric.hits))} hit · ${fmtNum(number(metric.misses))} miss · ${fmtNum(number(metric.stale))} stale` }),
-        h("span", { class: "meta", text: `Provider p50 ${fmtNum(number(metric.p50Ms))} ms · p95 ${fmtNum(number(metric.p95Ms))} ms · ${fmtNum(number(metric.samples))} samples` }))))
+      metrics.length ? h("ul", { class: "list" }, metrics.map((metric) => {
+        const samples = number(metric.samples);
+        return h("li", {},
+          h("strong", { text: `${str(metric.tool)} / ${str(metric.panel)}` }),
+          h("span", { class: "meta", text: str(metric.namespace) }),
+          h("span", { text: `${fmtNum(number(metric.hits))} hit · ${fmtNum(number(metric.misses))} miss · ${fmtNum(number(metric.stale))} stale` }),
+          h("span", { class: "meta", text: `Provider p50 ${fmtNum(number(metric.p50Ms))} ms · p95 ${fmtNum(number(metric.p95Ms))} ms · ${fmtNum(samples)} ${samples === 1 ? "sample" : "samples"}` }));
+      }))
         : h("p", { class: "sub", text: "No snapshot requests measured yet." }));
   });
   return h("section", { class: "card wide", "data-snapshot-cache": "true" },

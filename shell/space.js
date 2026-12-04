@@ -136,9 +136,10 @@ export function createSpaceRenderer(root, host) {
   const roster = h("section", { class: "space-roster", "aria-label": "Space text summary; Team is the visual text view" });
   const empty = h("p", { class: "sub", text: "No actors or work items are reported yet.", hidden: true });
   const summary = h("div", { class: "space-summary", role: "group", "aria-label": "Filter actors by state" });
+  const summaryWaiting = h("p", { class: "sub", role: "status", hidden: true });
   const tabs = h("div", { class: "space-section-tabs", role: "group", "aria-label": "Space sections" });
   const project = h("select", { id: "space-project", "aria-label": "Project", onchange: () => choose({ group: project.value }) });
-  const header = h("header", { class: "space-header" }, h("h1", { class: "lead", id: "space-lead", text: "Space" }), summary,
+  const header = h("header", { class: "space-header" }, h("h1", { class: "lead", id: "space-lead", text: "Space" }), summaryWaiting, summary,
     h("div", { class: "space-header-controls" }, tabs, h("label", { class: "space-project-label", for: "space-project" }, "Project", project)));
   const boardRoot = h("section", { class: "space-board", hidden: true });
   const trackerQuery = h("input", { id: "space-tracker-q", type: "search", class: "space-tracker-q", autocomplete: "off", spellcheck: "false",
@@ -407,13 +408,19 @@ export function createSpaceRenderer(root, host) {
     const active = document.activeElement;
     if (active && active !== root && root.contains(active) && !detailRoot.contains(active) && active.offsetParent === null) sectionButtons.get(selection.view)?.focus({ preventScroll: true });
     for (const [id, button] of sectionButtons) button.setAttribute("aria-pressed", String(id === selection.view));
-    const grouped = filterSpaceModel(model, selection.group, "");
-    for (const [state, button] of summaryButtons) {
-      setText(button, `${grouped.actors.filter((a) => a.state === state).length} ${state}`);
-      button.setAttribute("aria-pressed", String(selection.state === state));
+    const waiting = Boolean(model.pending && !model.received);
+    setHidden(summary, waiting);
+    setHidden(summaryWaiting, !waiting);
+    setText(summaryWaiting, waiting ? "Waiting for agent data." : "");
+    if (!waiting) {
+      const grouped = filterSpaceModel(model, selection.group, "");
+      for (const [state, button] of summaryButtons) {
+        setText(button, `${grouped.actors.filter((a) => a.state === state).length} ${state}`);
+        button.setAttribute("aria-pressed", String(selection.state === state));
+      }
+      setText(groupSummary, `${model.groups.length} projects`);
+      groupSummary.setAttribute("aria-label", `${model.groups.length} projects, clear project and state filters`);
     }
-    setText(groupSummary, `${model.groups.length} projects`);
-    groupSummary.setAttribute("aria-label", `${model.groups.length} projects, clear project and state filters`);
     const nextGroups = JSON.stringify(model.groups);
     if (nextGroups !== groupSignature) {
       groupSignature = nextGroups;

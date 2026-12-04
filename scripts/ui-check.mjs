@@ -26,14 +26,15 @@ import { runSpaceTracker } from "./ui-check-space-tracker.mjs";
 import { runStaticCheck } from "./ui-check-static.mjs";
 
 const root = resolve(dirname(fileURLToPath(import.meta.url)), "..");
-const options = { output: resolve("ui-check"), baseline: null, forceOverflow: false, staticOnly: false, spaceMotionOnly: false, spaceViewsOnly: false, queuesOnly: false, loginOnly: false, visualOnly: false, artRoot: null };
+const options = { output: resolve("ui-check"), baseline: null, forceOverflow: false, staticOnly: false, shellDefectsOnly: false, spaceMotionOnly: false, spaceViewsOnly: false, queuesOnly: false, loginOnly: false, visualOnly: false, artRoot: null };
 for (let i = 2; i < process.argv.length; i += 1) {
   const arg = process.argv[i];
   if (arg === "--help") {
-    console.log("Usage: node scripts/ui-check.mjs [--output DIR] [--baseline report.json] [--force-overflow] [--space-motion-only] [--space-views-only] [--space-tracker-only] [--queues-only] [--static-only] [--login-only] [--visual-only] [--art-root DIR]\n--login-only runs the bearer /login matrix (#65) only.\n--space-tracker-only runs the Space Tracker matrix (#124) only.\n--space-motion-only runs the single Space motion/regression context instead of the full matrix.\nEnvironment: PLAYWRIGHT_MODULE (absolute package path), PLAYWRIGHT_EXECUTABLE_PATH, BUN_BIN");
+    console.log("Usage: node scripts/ui-check.mjs [--output DIR] [--baseline report.json] [--force-overflow] [--shell-defects-only] [--space-motion-only] [--space-views-only] [--space-tracker-only] [--queues-only] [--static-only] [--login-only] [--visual-only] [--art-root DIR]\n--login-only runs the bearer /login matrix (#65) only.\n--space-tracker-only runs the Space Tracker matrix (#124) only.\n--space-motion-only runs the single Space motion/regression context instead of the full matrix.\nEnvironment: PLAYWRIGHT_MODULE (absolute package path), PLAYWRIGHT_EXECUTABLE_PATH, BUN_BIN");
     process.exit(0);
   }
   if (arg === "--static-only") options.staticOnly = true;
+  else if (arg === "--shell-defects-only") options.shellDefectsOnly = true;
   else if (arg === "--force-overflow") options.forceOverflow = true;
   else if (arg === "--space-motion-only") options.spaceMotionOnly = true;
   else if (arg === "--space-views-only") options.spaceViewsOnly = true;
@@ -46,7 +47,7 @@ for (let i = 2; i < process.argv.length; i += 1) {
   else throw new Error(`Unknown or incomplete argument: ${arg}`);
 }
 
-if ([options.spaceMotionOnly, options.spaceViewsOnly, options.staticOnly, options.loginOnly, options.visualOnly, options.queuesOnly].filter(Boolean).length > 1) throw new Error("Choose only one focused probe mode");
+if ([options.shellDefectsOnly, options.spaceMotionOnly, options.spaceViewsOnly, options.staticOnly, options.loginOnly, options.visualOnly, options.queuesOnly].filter(Boolean).length > 1) throw new Error("Choose only one focused probe mode");
 if (options.artRoot && !options.spaceViewsOnly) throw new Error("--art-root requires --space-views-only");
 
 if (options.visualOnly && options.forceOverflow) throw new Error("--force-overflow has no overflow control in --visual-only; remove --force-overflow or choose a probe that checks overflow");
@@ -932,6 +933,219 @@ async function runPanelWorker(ticket) {
   finally { await context.close(); }
 }
 
+async function runShellDefects(ticket) {
+  for (const scenario of [
+    ...["light", "dark"].flatMap((theme) => [100, 200].map((textPercent) => ({ width: 375, theme, textPercent }))),
+    { width: 1440, theme: "dark", textPercent: 100 },
+  ]) {
+    const { width, theme, textPercent } = scenario;
+    const context = await browser.newContext({ viewport: { width, height: 1000 }, colorScheme: theme, reducedMotion: "reduce" });
+    const page = await context.newPage();
+    page.setDefaultTimeout(8000);
+    const findings = [];
+    const find = (kind, detail) => findings.push({ kind, detail });
+    let releaseSpace;
+    const pendingScene = new Promise((resolve) => { releaseSpace = resolve; });
+    const go = async (hash, target) => {
+      await page.evaluate((hash) => { location.hash = hash; }, hash);
+      await page.locator(target).first().waitFor();
+      await settle(page);
+    };
+    const checkSprites = async (selector) => {
+      const ratios = await page.locator(selector).evaluateAll((sprites) => {
+        const ink = [20, 24, 31];
+        const luminance = (rgb) => rgb.reduce((sum, channel, index) => {
+          const s = channel / 255;
+          return sum + [0.2126, 0.7152, 0.0722][index] * (s <= 0.04045 ? s / 12.92 : ((s + 0.055) / 1.055) ** 2.4);
+        }, 0);
+        return sprites.filter((sprite) => sprite.getClientRects().length).map((sprite) => {
+          for (let node = sprite; node; node = node.parentElement) {
+            const color = getComputedStyle(node).backgroundColor;
+            const rgb = color.match(/^rgb\((\d+), (\d+), (\d+)\)$/)?.slice(1).map(Number);
+            if (rgb) return (Math.max(luminance(rgb), luminance(ink)) + 0.05) / (Math.min(luminance(rgb), luminance(ink)) + 0.05);
+          }
+          return 0;
+        });
+      });
+      if (!ratios.length || ratios.some((ratio) => ratio < 3)) find("sprite-backing-contrast", `${selector}: ${ratios.map((ratio) => ratio.toFixed(2)).join(", ") || "no visible sprites"}`);
+    };
+
+    try {
+      await page.route("**/tools", async (route) => {
+        const response = await route.fetch();
+        const body = await response.json();
+        const [pet] = body.pets;
+        body.pets.push(...["Amber", "Bramble", "Clover", "Dandelion", "Fern", "Hazel"].map((name) => ({ ...pet, id: name.toLowerCase(), name })));
+        body.snapshotCache = { entries: 2, bytes: 1024, metrics: [
+          { tool: "demo", panel: "inbox", samples: 1 },
+          { tool: "demo", panel: "space", samples: 2 },
+        ] };
+        await route.fulfill({ response, json: body });
+      });
+      await page.route("**/p/*/snapshot", async (route) => {
+        const { panel } = route.request().postDataJSON();
+        if (panel === "space") {
+          await pendingScene;
+          if (width !== 1440 || !route.request().url().endsWith("/p/demo/snapshot")) { await route.continue(); return; }
+          const response = await fetchFullSnapshot(route);
+          const body = await response.json();
+          const [card] = body.scene.cards;
+          body.scene.cards.push(...["neutral", "ok", "warn", "err"].map((tone) => ({ ...card, id: `tone-${tone}`, owner: undefined, tone })));
+          await fulfillSnapshotFixture(route, response, body);
+          return;
+        }
+        if (panel !== "inbox") { await route.continue(); return; }
+        const response = await fetchFullSnapshot(route);
+        const body = await response.json();
+        const [item] = body.items;
+        body.items = Array.from({ length: 107 }, (_, index) => ({ ...item, id: `bulk-${index}` }));
+        await fulfillSnapshotFixture(route, response, body);
+      });
+      await page.goto((await ticket()).url);
+      await page.evaluate(({ width, theme, textPercent }) => {
+        document.documentElement.style.fontSize = `${textPercent}%`;
+        if (width === 1440) document.documentElement.dataset.theme = theme;
+      }, scenario);
+      const badge = page.locator('#areas a[href="#/local/inbox"] .badge').filter({ hasText: /^107$/ });
+      await badge.waitFor();
+      if (width === 375) {
+        const countFits = await badge.evaluate((el) => {
+          const range = document.createRange();
+          range.selectNodeContents(el);
+          const rects = [...range.getClientRects()];
+          const box = el.getBoundingClientRect();
+          return rects.length === 1 && rects[0].left >= box.left && rects[0].right <= box.right;
+        });
+        if (!countFits) find("inbox-badge-wrap", "The three-digit Inbox badge wraps or overflows at 375 px.");
+      }
+      const areas = [
+        ["inbox", "#view-inbox:not([hidden]) .row-main"],
+        ["demo/notes", ".panel-mount:not([hidden]) .ui-row-open"],
+        ["echo/notes", ".panel-mount:not([hidden]) .ui-row-open"],
+        ["queues", "#view-queues:not([hidden])"],
+        ["~audit", "#view-audit:not([hidden])"],
+        ["system", "#view-system:not([hidden])"],
+        ["space?view=team", "#view-space:not([hidden]) .space-team-attention"],
+      ];
+      const checkTopBar = async (label, { oneRow = false, wraps = false, fullTitle = false, singleLineStatus = false } = {}) => {
+        const metrics = await page.locator(".top").evaluate((top) => {
+          const boxes = [...top.children].filter((el) => el.getClientRects().length).map((el) => el.getBoundingClientRect());
+          const centers = boxes.map((box) => box.top + box.height / 2);
+          const title = top.querySelector(".crumbs > span");
+          const status = top.querySelector(".live");
+          const range = document.createRange();
+          range.selectNodeContents(status.querySelector("span:last-child") ?? status);
+          const text = [...range.getClientRects()];
+          const statusBox = status.getBoundingClientRect();
+          return {
+            oneRow: Math.max(...centers) - Math.min(...centers) < 1,
+            inViewport: boxes.every((box) => box.left >= 0 && box.right <= innerWidth),
+            titleVisible: title.clientWidth > 0 && (title.scrollWidth <= title.clientWidth + 1 || title.clientWidth >= 24),
+            fullTitle: title.scrollWidth <= title.clientWidth + 1,
+            fullStatus: text.length > 0 && text.every((box) => box.left >= statusBox.left - 1 && box.right <= statusBox.right + 1 &&
+              box.left >= 0 && box.right <= innerWidth),
+            singleLineStatus: text.length === 1,
+          };
+        });
+        if (!metrics.inViewport || !metrics.titleVisible || !metrics.fullStatus ||
+            (oneRow && !metrics.oneRow) || (wraps && metrics.oneRow) || (fullTitle && !metrics.fullTitle) || (singleLineStatus && !metrics.singleLineStatus)) {
+          find("phone-top-bar", `${label}: ${JSON.stringify(metrics)}`);
+        }
+      };
+      if (width === 375) {
+        await page.locator(".top .live").filter({ hasText: /Live/ }).waitFor();
+        for (const [area, target] of areas.slice(0, -1)) {
+          await go(`#/local/${area}`, target);
+          const simpleTitle = area === "inbox" || area === "system";
+          await checkTopBar(area, { oneRow: true, fullTitle: simpleTitle, singleLineStatus: simpleTitle && textPercent === 100 });
+        }
+        // Exercise both production chip labels with the same three-digit pet count.
+        // The static-shell matrix also checks the real node response that produces its label.
+        for (const label of ["Read-only", "1 read-only node"]) {
+          await page.locator("#read-only").evaluate((chip, text) => {
+            chip.textContent = text;
+            chip.hidden = false;
+          }, label);
+          await checkTopBar(label, { fullTitle: true, wraps: label === "1 read-only node" && textPercent === 200 });
+        }
+      }
+      const [spaceArea, spaceTarget] = areas.at(-1);
+      await go(`#/local/${spaceArea}`, spaceTarget);
+      if (width === 375) await checkTopBar(spaceArea, { oneRow: true, fullTitle: true });
+      const header = await page.locator(".space-header").innerText();
+      const attention = await page.locator(".space-team-attention").innerText();
+      if (!header.includes("Waiting for agent data.") || /\b0 (working|waiting|blocked|away|idle|projects)\b/.test(header) ||
+          !attention.includes("Waiting for agent data.") || attention.includes("No agents need attention.")) {
+        find("space-first-scene-pending", `Header: ${header}; Team: ${attention}`);
+      }
+      await capture(page, scenario, "space-first-scene");
+      releaseSpace();
+      await page.locator(".space-team-avatar > .pet-sprite").first().waitFor();
+      if (theme === "dark") {
+        await checkSprites("#pet > .pet-sprite");
+        await checkSprites(".space-team-avatar > .pet-sprite");
+        await go("#/local/space?view=room", ".space-visual > .pet-sprite");
+        await checkSprites(".space-visual > .pet-sprite");
+        await go("#/local/mini", ".mini-head > .pet-sprite");
+        await checkSprites(".mini-head > .pet-sprite");
+      }
+      if (width === 1440) {
+        for (const view of ["board", "tracker"]) {
+          await go(`#/local/space?view=${view}`, `[data-${view}-card="demo:tone-neutral"]`);
+          const cards = await page.locator(`.space-${view} [data-${view}-card^="demo:tone-"]`).evaluateAll((buttons) => {
+            const owner = buttons[0].closest(".space-board, .space-tracker").querySelector(".space-board-owner");
+            return buttons.map((button) => {
+              const item = button.closest(".space-board-item");
+              return {
+                tone: item.dataset.tone,
+                label: button.querySelector(".space-board-tone")?.textContent ?? "",
+                paddingMatches: getComputedStyle(item.querySelector(".space-board-unassigned")).paddingBottom === getComputedStyle(owner).paddingBottom,
+              };
+            });
+          });
+          if (cards.length !== 4 || cards.some(({ tone, label, paddingMatches }) => !paddingMatches || label !== (tone === "neutral" ? "" : tone))) {
+            find("space-card-tone-padding", `${view}: ${JSON.stringify(cards)}`);
+          }
+        }
+      }
+      await go("#/local/system", "#system-title");
+      const metrics = await page.locator("[data-snapshot-cache] li span:last-child").allTextContents();
+      if (!metrics[0]?.endsWith(" 1 sample") || !metrics[1]?.endsWith(" 2 samples")) find("snapshot-cache-samples", metrics.join("; "));
+      const pet = page.locator('.segmented[aria-labelledby="pet-choice"]');
+      const dividers = await pet.evaluate((group) => {
+        const bounds = group.getBoundingClientRect();
+        const rows = new Map();
+        for (const button of group.querySelectorAll("button")) {
+          const box = button.getBoundingClientRect();
+          if (!rows.has(box.top)) rows.set(box.top, []);
+          rows.get(box.top).push(box);
+        }
+        const css = getComputedStyle(group);
+        const almost = (a, b) => Math.abs(a - b) < 0.2;
+        const rowBoxes = [...rows.values()];
+        const horizontal = rowBoxes.every((row) =>
+          almost(row[0].left, bounds.left + 1) && almost(row.at(-1).right, bounds.right - 1) &&
+          row.slice(1).every((box, index) => almost(box.left - row[index].right, 1)));
+        const vertical = almost(rowBoxes[0][0].top, bounds.top + 1) && almost(rowBoxes.at(-1)[0].bottom, bounds.bottom - 1) &&
+          rowBoxes.slice(1).every((row, index) => almost(row[0].top - rowBoxes[index][0].bottom, 1));
+        const painted = css.backgroundColor === css.borderTopColor && css.backgroundColor !== "rgba(0, 0, 0, 0)";
+        const noStrayEdge = [...group.querySelectorAll("button")].every((button) => getComputedStyle(button).borderLeftWidth === "0px");
+        return { rows: rows.size, horizontal, vertical, painted, noStrayEdge };
+      });
+      if ((width === 375 && dividers.rows < 2) || !dividers.horizontal || !dividers.vertical || !dividers.painted || !dividers.noStrayEdge) {
+        find("segmented-dividers", JSON.stringify(dividers));
+      }
+      await capture(page, scenario, "shell-defects-system");
+    } catch (error) {
+      find("shell-defects-probe", error.message.slice(0, 1000));
+    } finally {
+      releaseSpace();
+      await context.close();
+      for (const finding of findings) report.findings.push({ capture: `shell-defects-${width}-${theme}-${textPercent}`, ...finding });
+    }
+  }
+}
+
 async function runScenario(ticket, scenario, fallback = false) {
   const context = await browser.newContext({ viewport: { width: scenario.width, height: 1000 }, colorScheme: scenario.theme, reducedMotion: "reduce" });
   const page = await context.newPage();
@@ -1640,7 +1854,7 @@ try {
   process.env.TMPDIR = env.TMPDIR;
   browser = await chromium.launch({ headless: true, env, ...(process.env.PLAYWRIGHT_EXECUTABLE_PATH ? { executablePath: process.env.PLAYWRIGHT_EXECUTABLE_PATH } : {}) });
   report.browserVersion = browser.version();
-  const focused = options.staticOnly || options.spaceMotionOnly || options.spaceViewsOnly || options.spaceTrackerOnly || options.loginOnly || options.visualOnly || options.queuesOnly;
+  const focused = options.shellDefectsOnly || options.staticOnly || options.spaceMotionOnly || options.spaceViewsOnly || options.spaceTrackerOnly || options.loginOnly || options.visualOnly || options.queuesOnly;
   if (!focused) {
     await runPanelWorker(ticket);
     for (const width of report.matrix.widths) for (const theme of report.matrix.themes) for (const textPercent of report.matrix.textPercent) await runScenario(ticket, { width, theme, textPercent });
@@ -1649,6 +1863,7 @@ try {
     for (const theme of report.miniPopout.themes) for (const textPercent of report.miniPopout.textPercent) await runMini(ticket, { width: report.miniPopout.width, theme, textPercent }, "mini-popout", report.miniPopout.height, true);
     await runMini(ticket, { width: 375, theme: "light", textPercent: 100 }, "mini-fallback", 1000, false);
   }
+  if (!focused || options.shellDefectsOnly) await runShellDefects(ticket);
   if (!focused || options.queuesOnly) await runQueues(ticket);
   if (!focused || options.spaceMotionOnly) await runSpaceMotion(ticket);
   if (!focused || options.spaceViewsOnly) {

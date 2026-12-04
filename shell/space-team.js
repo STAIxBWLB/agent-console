@@ -117,7 +117,7 @@ export function createSpaceTeam(root, host) {
     if (attentionActors.length) {
       for (const actor of attentionActors) attention.append(actorButton(actor, cards, true));
     } else {
-      attention.append(element("p", { class: "space-team-empty", text: "No agents need attention." }));
+      attention.append(element("p", { class: "space-team-empty", text: model.pending && !model.received ? "Waiting for agent data." : "No agents need attention." }));
     }
     fragment.append(attention);
 
