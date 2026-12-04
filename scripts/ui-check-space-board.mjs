@@ -30,6 +30,15 @@ async function installDoneFixture(page) {
         link: { panel: "notes", params: { id: "n1" } },
       });
       zone.count = 20; // The producer total deliberately exceeds the seven supplied cards.
+      body.scene.groups.push({ id: "maintenance", title: "Maintenance" });
+      body.scene.zones.push(
+        { id: "maintenance-work", title: "Work", kind: "work", group: "maintenance", count: 0 },
+        { id: "maintenance-done", title: "Done", kind: "done", group: "maintenance", count: 3 },
+      );
+      body.scene.cards.push({
+        id: "maintenance-card", title: "Finished maintenance", zone: "maintenance-done", group: "maintenance", owner: "local",
+        link: { panel: "notes", params: { id: "n1" } },
+      });
     }
     await fulfillSnapshotFixture(route, response, body);
   });
@@ -91,6 +100,30 @@ async function checkDone(page) {
   return { doneCount: 20, suppliedCards: 7, collapsedCards: 5, expandedCards: 7 };
 }
 
+async function checkIdleGroup(page) {
+  const group = page.locator('[data-board-group="demo:maintenance"]');
+  const summary = group.locator("summary").first();
+  assert.equal(await group.locator(".space-board-columns:visible").count(), 0, "Done-only group shows full columns by default");
+  assert.match(await summary.innerText(), /Maintenance.*Done \(3\).*1 shown/s);
+  assert(await summary.getAttribute("data-board-focus"), "Group summary has no stable focus key");
+  await summary.focus();
+  await page.keyboard.press("Enter");
+  await group.locator('[data-board-card="demo:maintenance-card"]').waitFor();
+  await page.keyboard.press("Enter");
+  await group.locator(".space-board-columns").waitFor({ state: "hidden" });
+
+  await page.locator("#space-project").selectOption("demo:maintenance");
+  await group.locator(".space-board-columns").waitFor();
+  await group.locator('[data-board-card="demo:maintenance-card"]').waitFor();
+  await page.locator("#space-project").selectOption("");
+  await group.locator(".space-board-columns").waitFor({ state: "hidden" });
+  await page.locator(".space-summary").getByRole("button", { name: /^\d+ idle$/ }).click();
+  await group.locator(".space-board-columns").waitFor();
+  await group.locator('[data-board-card="demo:maintenance-card"]').waitFor();
+  await page.locator(".space-summary").getByRole("button", { name: /^\d+ idle$/ }).click();
+  await group.locator(".space-board-columns").waitFor({ state: "hidden" });
+}
+
 async function keyboardProducer(page) {
   const card = page.locator('.space-board [data-board-card="demo:board-done-6"]');
   assert(await card.getAttribute("data-board-focus"), "Board card has no stable focus key");
@@ -121,6 +154,7 @@ export async function runSpaceBoard({ browser, ticket, report, output }) {
       const writes = await unchangedWrites(page);
       await fitsPage(page, "Board");
       const done = await checkDone(page);
+      await checkIdleGroup(page);
       const scrollers = await page.locator(".space-board-columns").evaluateAll((nodes) => nodes.map((node) => ({
         width: node.clientWidth, content: node.scrollWidth, overflow: getComputedStyle(node).overflowX,
       })));

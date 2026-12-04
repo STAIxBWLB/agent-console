@@ -137,7 +137,7 @@ export function createSpaceRenderer(root, host) {
   const empty = h("p", { class: "sub", text: "No actors or work items are reported yet.", hidden: true });
   const summary = h("div", { class: "space-summary", role: "group", "aria-label": "Filter actors by state" });
   const summaryWaiting = h("p", { class: "sub", role: "status", hidden: true });
-  const tabs = h("div", { class: "space-section-tabs", role: "group", "aria-label": "Space sections" });
+  const tabs = h("div", { class: "space-section-tabs segmented", role: "group", "aria-label": "Space sections" });
   const project = h("select", { id: "space-project", "aria-label": "Project", onchange: () => choose({ group: project.value }) });
   const header = h("header", { class: "space-header" }, h("h1", { class: "lead", id: "space-lead", text: "Space" }), summaryWaiting, summary,
     h("div", { class: "space-header-controls" }, tabs, h("label", { class: "space-project-label", for: "space-project" }, "Project", project)));
@@ -168,7 +168,7 @@ export function createSpaceRenderer(root, host) {
     host.navigateSpace?.(Object.fromEntries(Object.entries(next).filter(([, value]) => value)));
   }
   for (const [id, title] of [["team", "Team"], ["flow", "Flow"], ["board", "Board"], ["tracker", "Tracker"], ["room", "Room"]]) {
-    const button = h("button", { class: "btn", type: "button", text: title, "data-space-section-tab": id, onclick: () => choose({ view: id }) });
+    const button = h("button", { type: "button", text: title, "data-space-section-tab": id, onclick: () => choose({ view: id }) });
     tabs.append(button); sectionButtons.set(id, button);
   }
   for (const state of ["working", "waiting", "blocked", "away", "idle"]) {

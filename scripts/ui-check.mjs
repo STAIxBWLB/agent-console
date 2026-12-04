@@ -936,7 +936,7 @@ async function runPanelWorker(ticket) {
 async function runShellDefects(ticket) {
   for (const scenario of [
     ...["light", "dark"].flatMap((theme) => [100, 200].map((textPercent) => ({ width: 375, theme, textPercent }))),
-    { width: 1440, theme: "dark", textPercent: 100 },
+    ...["light", "dark"].map((theme) => ({ width: 1440, theme, textPercent: 100 })),
   ]) {
     const { width, theme, textPercent } = scenario;
     const context = await browser.newContext({ viewport: { width, height: 1000 }, colorScheme: theme, reducedMotion: "reduce" });
@@ -998,7 +998,13 @@ async function runShellDefects(ticket) {
         const response = await fetchFullSnapshot(route);
         const body = await response.json();
         const [item] = body.items;
-        body.items = Array.from({ length: 107 }, (_, index) => ({ ...item, id: `bulk-${index}` }));
+        body.items = Array.from({ length: width === 375 ? 107 : 6 }, (_, index) => ({
+          ...item, id: `bulk-${index}`,
+          ...(width === 1440 ? { group: "review", title: `Pending review ${index + 1}`, verbs: [
+            { id: "delete", label: "Delete", destructive: true },
+            { id: "reject", label: "Reject", destructive: true, primary: true },
+          ] } : {}),
+        }));
         await fulfillSnapshotFixture(route, response, body);
       });
       await page.goto((await ticket()).url);
@@ -1007,8 +1013,8 @@ async function runShellDefects(ticket) {
         if (width === 1440) document.documentElement.dataset.theme = theme;
       }, scenario);
       const badge = page.locator('#areas a[href="#/local/inbox"] .badge').filter({ hasText: /^107$/ });
-      await badge.waitFor();
       if (width === 375) {
+        await badge.waitFor();
         const countFits = await badge.evaluate((el) => {
           const range = document.createRange();
           range.selectNodeContents(el);
@@ -1017,6 +1023,44 @@ async function runShellDefects(ticket) {
           return rects.length === 1 && rects[0].left >= box.left && rects[0].right <= box.right;
         });
         if (!countFits) find("inbox-badge-wrap", "The three-digit Inbox badge wraps or overflows at 375 px.");
+      }
+      if (width === 1440) {
+        const inactive = page.locator("#view-inbox .row:not(.selected) .btn.danger").first();
+        await inactive.waitFor();
+        const colors = (button) => button.evaluate((el) => {
+          const css = getComputedStyle(el);
+          const ctx = document.createElement("canvas").getContext("2d");
+          const paint = (color) => {
+            ctx.fillStyle = color;
+            return ctx.fillStyle;
+          };
+          const luminance = (rgb) => rgb.reduce((sum, channel, index) => {
+            const c = channel / 255;
+            return sum + [0.2126, 0.7152, 0.0722][index] * (c <= 0.04045 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4);
+          }, 0);
+          const contrast = (a, b) => (Math.max(a, b) + 0.05) / (Math.min(a, b) + 0.05);
+          const channels = (color) => color.match(/\d+/g).map(Number);
+          const border = paint(css.borderTopColor);
+          const error = paint(css.getPropertyValue("--acon-err"));
+          return {
+            neutral: border === paint(css.getPropertyValue("--acon-line-control")), danger: border === error,
+            red: paint(css.color) === error,
+            contrast: contrast(luminance(channels(css.color)), luminance(channels(css.backgroundColor))),
+          };
+        });
+        const idle = await colors(inactive);
+        const selected = await colors(page.locator("#view-inbox .row.selected .btn.danger").first());
+        await capture(page, scenario, "inbox-danger");
+        await inactive.hover();
+        await settle(page);
+        const hovered = await colors(inactive);
+        await page.mouse.move(0, 0);
+        await page.keyboard.press("Tab");
+        await inactive.focus();
+        const focused = await colors(inactive);
+        if (!idle.neutral || !idle.red || idle.contrast < 4.5 || !selected.danger || !hovered.danger || !focused.danger) {
+          find("inbox-danger-state", JSON.stringify({ idle, selected, hovered, focused }));
+        }
       }
       const areas = [
         ["inbox", "#view-inbox:not([hidden]) .row-main"],
@@ -1078,9 +1122,35 @@ async function runShellDefects(ticket) {
           !attention.includes("Waiting for agent data.") || attention.includes("No agents need attention.")) {
         find("space-first-scene-pending", `Header: ${header}; Team: ${attention}`);
       }
+      const spaceHeader = await page.locator(".space-header").evaluate((header) => {
+        const tabs = header.querySelectorAll(".segmented[role='group'][aria-label='Space sections']");
+        const buttons = [...(tabs[0]?.querySelectorAll("[data-space-section-tab]") ?? [])];
+        const project = getComputedStyle(header.querySelector("select"));
+        const control = getComputedStyle(header.querySelector(".btn"));
+        return {
+          groups: tabs.length,
+          sections: buttons.map((button) => button.dataset.spaceSectionTab),
+          pressed: buttons.filter((button) => button.getAttribute("aria-pressed") === "true").map((button) => button.dataset.spaceSectionTab),
+          targets: buttons.every((button) => button.getBoundingClientRect().height >= 44) && header.querySelector("select").getBoundingClientRect().height >= 44,
+          project: project.borderTopColor === control.borderTopColor && project.borderTopLeftRadius === control.borderTopLeftRadius &&
+            project.backgroundColor === control.backgroundColor,
+          leadGap: Number.parseFloat(getComputedStyle(header.querySelector(".lead")).marginBottom) > 0,
+        };
+      });
+      if (spaceHeader.groups !== 1 || spaceHeader.sections.join() !== "team,flow,board,tracker,room" ||
+          spaceHeader.pressed.join() !== "team" || !spaceHeader.targets || !spaceHeader.project || !spaceHeader.leadGap) {
+        find("space-header-controls", JSON.stringify(spaceHeader));
+      }
       await capture(page, scenario, "space-first-scene");
       releaseSpace();
       await page.locator(".space-team-avatar > .pet-sprite").first().waitFor();
+      if (theme === "light" && textPercent === 100) {
+        await page.locator('.space-team [data-space-actor="echo:claude"]').first().waitFor();
+        const key = `${width}-light-100-space-header-loaded`;
+        const screenshot = `${key}.png`;
+        await page.locator(".space-header").screenshot({ path: join(options.output, screenshot) });
+        report.captures.push({ key, ...scenario, view: "space-header", screenshot });
+      }
       if (theme === "dark") {
         await checkSprites("#pet > .pet-sprite");
         await checkSprites(".space-team-avatar > .pet-sprite");
@@ -1109,8 +1179,19 @@ async function runShellDefects(ticket) {
         }
       }
       await go("#/local/system", "#system-title");
-      const metrics = await page.locator("[data-snapshot-cache] li span:last-child").allTextContents();
-      if (!metrics[0]?.endsWith(" 1 sample") || !metrics[1]?.endsWith(" 2 samples")) find("snapshot-cache-samples", metrics.join("; "));
+      const cache = page.locator("[data-snapshot-cache]");
+      const cacheTable = await cache.evaluate((card) => ({
+        collapsed: card.tagName === "DETAILS" && !card.open,
+        caption: card.querySelector(".ui-table caption")?.textContent ?? "",
+        headers: [...card.querySelectorAll(".ui-table th[scope=col]")].map((header) => header.textContent),
+        tabular: getComputedStyle(card.querySelector(".ui-table") ?? card).fontVariantNumeric.includes("tabular-nums"),
+      }));
+      const cacheHeaders = ["Tool / panel", "Namespace", "Hits", "Misses", "Stale", "Provider p50 (ms)", "Provider p95 (ms)", "Timing samples"];
+      if (!cacheTable.collapsed || !cacheTable.caption || cacheTable.headers.join() !== cacheHeaders.join() || !cacheTable.tabular) {
+        find("snapshot-cache-table", JSON.stringify(cacheTable));
+      }
+      const metrics = await cache.locator(".ui-table tbody tr td:last-child").allTextContents();
+      if (metrics[0] !== "1 sample" || metrics[1] !== "2 samples") find("snapshot-cache-samples", metrics.join("; "));
       const pet = page.locator('.segmented[aria-labelledby="pet-choice"]');
       const dividers = await pet.evaluate((group) => {
         const bounds = group.getBoundingClientRect();
@@ -1136,6 +1217,11 @@ async function runShellDefects(ticket) {
         find("segmented-dividers", JSON.stringify(dividers));
       }
       await capture(page, scenario, "shell-defects-system");
+      if (width === 1440 && theme === "light" && cacheTable.collapsed) {
+        await cache.locator("summary").click();
+        await cache.locator(".ui-table").waitFor();
+        await capture(page, scenario, "snapshot-cache-expanded");
+      }
     } catch (error) {
       find("shell-defects-probe", error.message.slice(0, 1000));
     } finally {

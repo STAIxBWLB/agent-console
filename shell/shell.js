@@ -2366,23 +2366,34 @@ function snapshotCacheCard() {
     ? staticTransport.nodes.filter((node) => node.data?.snapshotCache).map((node) => ({ id: node.id, ...node.data.snapshotCache }))
     : state.snapshotCache ? [{ id: "local", ...state.snapshotCache }] : [];
   const number = (value) => typeof value === "number" && Number.isFinite(value) && value >= 0 ? value : 0;
+  const columns = [
+    { key: "panel", label: "Tool / panel" },
+    { key: "namespace", label: "Namespace" },
+    ...[["hits", "Hits"], ["misses", "Misses"], ["stale", "Stale"], ["p50Ms", "Provider p50 (ms)"], ["p95Ms", "Provider p95 (ms)"]]
+      .map(([key, label]) => ({ key, label, align: "end", format: "number" })),
+    { key: "samples", label: "Timing samples", align: "end" },
+  ];
   const sections = caches.map((cache) => {
     const metrics = Array.isArray(cache.metrics) ? cache.metrics : [];
     return h("div", {},
       h("h3", { class: "card-sub", text: cache.id }),
       h("p", { class: "sub", text: `${fmtNum(number(cache.entries))} entries · ${fmtNum(number(cache.bytes) / 1024)} KiB in memory` }),
-      metrics.length ? h("ul", { class: "list" }, metrics.map((metric) => {
-        const samples = number(metric.samples);
-        return h("li", {},
-          h("strong", { text: `${str(metric.tool)} / ${str(metric.panel)}` }),
-          h("span", { class: "meta", text: str(metric.namespace) }),
-          h("span", { text: `${fmtNum(number(metric.hits))} hit · ${fmtNum(number(metric.misses))} miss · ${fmtNum(number(metric.stale))} stale` }),
-          h("span", { class: "meta", text: `Provider p50 ${fmtNum(number(metric.p50Ms))} ms · p95 ${fmtNum(number(metric.p95Ms))} ms · ${fmtNum(samples)} ${samples === 1 ? "sample" : "samples"}` }));
-      }))
-        : h("p", { class: "sub", text: "No snapshot requests measured yet." }));
+      metrics.length ? consoleUi.table({
+        caption: `Snapshot cache metrics (${cache.id})`,
+        columns, sortable: false,
+        rows: metrics.map((metric) => {
+          const samples = number(metric.samples);
+          return {
+            panel: `${str(metric.tool)} / ${str(metric.panel)}`, namespace: str(metric.namespace),
+            hits: number(metric.hits), misses: number(metric.misses), stale: number(metric.stale),
+            p50Ms: number(metric.p50Ms), p95Ms: number(metric.p95Ms),
+            samples: `${fmtNum(samples)} ${samples === 1 ? "sample" : "samples"}`,
+          };
+        }),
+      }) : h("p", { class: "sub", text: "No snapshot requests measured yet." }));
   });
-  return h("section", { class: "card wide", "data-snapshot-cache": "true" },
-    h("h2", { text: "Snapshot cache" }),
+  return h("details", { class: "card wide snapshot-cache", "data-snapshot-cache": "true", open: $("view-system").querySelector(".snapshot-cache")?.open },
+    h("summary", { "data-fid": "snapshot-cache", text: "Snapshot cache" }),
     h("p", { class: "sub", text: "Counts are per tool and panel. Provider timings use the latest 128 calls; cache hits do not add timing samples." }),
     ...(sections.length ? sections : [h("p", { class: "sub", text: "This node does not report snapshot cache diagnostics." })]));
 }

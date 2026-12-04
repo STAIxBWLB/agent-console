@@ -60,11 +60,12 @@ export function createSpaceBoard(root, host) {
     const active = root.ownerDocument.activeElement;
     const focusKey = root.contains(active) ? active?.getAttribute("data-board-focus") : null;
     const opened = new Map([...root.querySelectorAll("details[data-board-done]")].map((node) => [node.getAttribute("data-board-done"), node.open]));
+    const expandedGroups = new Map([...root.querySelectorAll("details[data-board-group-details]")].map((node) => [node.getAttribute("data-board-group-details"), node.open]));
     const scrolls = new Map([...root.querySelectorAll("[data-board-scroll]")].map((node) => [node.getAttribute("data-board-scroll"), node.scrollLeft]));
     const owners = new Map(model.actors.map((actor) => [actor.id, actor]));
     const fragment = root.ownerDocument.createDocumentFragment();
     for (const item of boardGroups(model, group)) {
-      const section = h("section", { class: "space-board-group", "data-board-group": item.id }, h("h2", { text: item.title }));
+      const section = h("section", { class: "space-board-group", "data-board-group": item.id });
       const columns = h("div", { class: "space-board-columns", role: "region", tabindex: "0", "aria-label": `${item.title} work columns, scroll to explore`,
         "data-board-scroll": item.id, "data-board-focus": `columns:${item.id}` });
       for (const zone of item.columns) {
@@ -87,8 +88,20 @@ export function createSpaceBoard(root, host) {
         if (!zone.cards.length) column.append(h("p", { class: "sub", text: "No matching cards." }));
         columns.append(column);
       }
-      if (!item.columns.length) section.append(h("p", { class: "sub", text: "No work columns reported." }));
-      else section.append(columns);
+      const content = item.columns.length ? columns : h("p", { class: "sub", text: "No work columns reported." });
+      const hasCards = item.columns.some((zone) => zone.cards.length);
+      const hasActiveCards = item.columns.some((zone) => columnKind(zone) !== "done" && zone.cards.length);
+      if (hasActiveCards || ((group || state) && hasCards)) section.append(h("h2", { text: item.title }), content);
+      else {
+        const done = item.columns.filter((zone) => columnKind(zone) === "done");
+        const shown = done.reduce((sum, zone) => sum + zone.cards.length, 0);
+        const total = done.some((zone) => zone.count === undefined) ? "total not reported" : done.reduce((sum, zone) => sum + zone.count, 0);
+        const count = `Done (${total})${total === shown ? "" : ` · ${shown} shown`}`;
+        const details = h("details", { class: "space-board-group-summary", "data-board-group-details": item.id, open: expandedGroups.get(item.id) },
+          h("summary", { "data-board-focus": `group:${item.id}` }, h("strong", { text: item.title }), h("span", { class: "sub", text: count })),
+          content);
+        section.append(details);
+      }
       fragment.append(section);
     }
     root.replaceChildren(fragment);
