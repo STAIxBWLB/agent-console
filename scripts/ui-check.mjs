@@ -26,15 +26,16 @@ import { runSpaceTracker } from "./ui-check-space-tracker.mjs";
 import { runStaticCheck } from "./ui-check-static.mjs";
 
 const root = resolve(dirname(fileURLToPath(import.meta.url)), "..");
-const options = { output: resolve("ui-check"), baseline: null, forceOverflow: false, staticOnly: false, shellDefectsOnly: false, spaceMotionOnly: false, spaceViewsOnly: false, queuesOnly: false, loginOnly: false, visualOnly: false, artRoot: null };
+const options = { output: resolve("ui-check"), baseline: null, forceOverflow: false, staticOnly: false, shellDefectsOnly: false, railIconsOnly: false, spaceMotionOnly: false, spaceViewsOnly: false, queuesOnly: false, loginOnly: false, visualOnly: false, artRoot: null };
 for (let i = 2; i < process.argv.length; i += 1) {
   const arg = process.argv[i];
   if (arg === "--help") {
-    console.log("Usage: node scripts/ui-check.mjs [--output DIR] [--baseline report.json] [--force-overflow] [--shell-defects-only] [--space-motion-only] [--space-views-only] [--space-tracker-only] [--queues-only] [--static-only] [--login-only] [--visual-only] [--art-root DIR]\n--login-only runs the bearer /login matrix (#65) only.\n--space-tracker-only runs the Space Tracker matrix (#124) only.\n--space-motion-only runs the single Space motion/regression context instead of the full matrix.\nEnvironment: PLAYWRIGHT_MODULE (absolute package path), PLAYWRIGHT_EXECUTABLE_PATH, BUN_BIN");
+    console.log("Usage: node scripts/ui-check.mjs [--output DIR] [--baseline report.json] [--force-overflow] [--shell-defects-only] [--rail-icons-only] [--space-motion-only] [--space-views-only] [--space-tracker-only] [--queues-only] [--static-only] [--login-only] [--visual-only] [--art-root DIR]\n--login-only runs the bearer /login matrix (#65) only.\n--space-tracker-only runs the Space Tracker matrix (#124) only.\n--space-motion-only runs the single Space motion/regression context instead of the full matrix.\nEnvironment: PLAYWRIGHT_MODULE (absolute package path), PLAYWRIGHT_EXECUTABLE_PATH, BUN_BIN");
     process.exit(0);
   }
   if (arg === "--static-only") options.staticOnly = true;
   else if (arg === "--shell-defects-only") options.shellDefectsOnly = true;
+  else if (arg === "--rail-icons-only") options.railIconsOnly = true;
   else if (arg === "--force-overflow") options.forceOverflow = true;
   else if (arg === "--space-motion-only") options.spaceMotionOnly = true;
   else if (arg === "--space-views-only") options.spaceViewsOnly = true;
@@ -47,7 +48,7 @@ for (let i = 2; i < process.argv.length; i += 1) {
   else throw new Error(`Unknown or incomplete argument: ${arg}`);
 }
 
-if ([options.shellDefectsOnly, options.spaceMotionOnly, options.spaceViewsOnly, options.staticOnly, options.loginOnly, options.visualOnly, options.queuesOnly].filter(Boolean).length > 1) throw new Error("Choose only one focused probe mode");
+if ([options.shellDefectsOnly, options.railIconsOnly, options.spaceMotionOnly, options.spaceViewsOnly, options.staticOnly, options.loginOnly, options.visualOnly, options.queuesOnly].filter(Boolean).length > 1) throw new Error("Choose only one focused probe mode");
 if (options.artRoot && !options.spaceViewsOnly) throw new Error("--art-root requires --space-views-only");
 
 if (options.visualOnly && options.forceOverflow) throw new Error("--force-overflow has no overflow control in --visual-only; remove --force-overflow or choose a probe that checks overflow");
@@ -931,6 +932,70 @@ async function runPanelWorker(ticket) {
     else report.workerChecks.push({ host: "local", transferred: "Float32Array", blobBlocked: true });
   } catch (error) { report.findings.push({ capture: "panel-worker", kind: "panel-worker", detail: error.message.slice(0, 500) }); }
   finally { await context.close(); }
+}
+
+async function runRailIcons(ticket) {
+  const tools = { ahub: "Agent Hub", amem: "Memory", vmem: "Vault", adec: "Decisions", ares: "Research", arev: "Agent Review" };
+  const expected = ["Inbox", ...Object.values(tools), "Space", "Queues", "Audit", "System"].sort();
+  for (const { width, theme } of [{ width: 1440, theme: "light" }, { width: 1440, theme: "dark" }, { width: 768, theme: "light" }]) {
+    const context = await browser.newContext({ viewport: { width, height: 640 }, colorScheme: theme, reducedMotion: "reduce" });
+    const page = await context.newPage();
+    page.setDefaultTimeout(8000);
+    const key = `${width}-${theme}-100-rail-icons`;
+    const findings = [];
+    let override = false;
+    const links = page.locator("#areas a");
+    const icons = () => links.evaluateAll((areas) => areas.map((area) => {
+      const svg = area.querySelector("svg");
+      const style = svg && getComputedStyle(svg);
+      return {
+        label: area.querySelector(".label").textContent,
+        paths: JSON.stringify([...area.querySelectorAll("svg path")].map((path) => path.getAttribute("d"))),
+        stroke: style?.stroke === style?.color && style?.fill === "none",
+      };
+    }));
+    try {
+      await page.route("**/tools", async (route) => {
+        const response = await route.fetch();
+        const body = await response.json();
+        const demo = body.tools.find((tool) => tool.tool === "demo");
+        const fixtureTool = (tool, title, icon) => ({
+          ...demo, tool, title, icon, capabilities: tool === "ahub" ? { space: true, queues: true } : {},
+        });
+        body.tools = Object.entries(tools).map(([tool, title]) => fixtureTool(tool, title, override && tool === "adec" ? "space" : undefined));
+        if (override) body.tools.push(fixtureTool("unknown-icon", "Unknown icon", "custom-glyph"), fixtureTool("generic-icon", "Generic icon"));
+        await route.fulfill({ response, json: body });
+      });
+      await page.goto((await ticket()).url);
+      await links.filter({ hasText: "Agent Review" }).waitFor();
+      const areas = await icons();
+      if (areas.map(({ label }) => label).sort().join() !== expected.join() ||
+          areas.some(({ paths, stroke }) => paths === "[]" || !stroke) ||
+          new Set(areas.map(({ paths }) => paths)).size !== expected.length) {
+        findings.push({ kind: "rail-icons", detail: `Expected all eleven fixture areas with distinct currentColor outlines: ${JSON.stringify(areas)}` });
+      }
+      const screenshot = `${key}.png`;
+      await page.getByRole("navigation", { name: "Areas" }).screenshot({ path: join(options.output, screenshot) });
+      report.captures.push({ key, width, theme, textPercent: 100, view: "rail-icons", screenshot });
+
+      if (width === 1440 && theme === "light") {
+        override = true;
+        await page.reload();
+        await links.filter({ hasText: "Unknown icon" }).waitFor();
+        const byLabel = new Map((await icons()).map(({ label, paths }) => [label, paths]));
+        if (byLabel.get("Decisions") !== byLabel.get("Space") ||
+            byLabel.get("Decisions") === areas.find(({ label }) => label === "Decisions")?.paths ||
+            !byLabel.has("Generic icon") || byLabel.get("Unknown icon") !== byLabel.get("Generic icon")) {
+          findings.push({ kind: "rail-icon-manifest", detail: "A recognized manifest icon must beat the tool default, and an unknown name must use the generic icon." });
+        }
+      }
+    } catch (error) {
+      findings.push({ kind: "rail-icons", detail: error.message.slice(0, 1000) });
+    } finally {
+      for (const finding of findings) report.findings.push({ capture: key, ...finding });
+      await context.close();
+    }
+  }
 }
 
 async function runShellDefects(ticket) {
@@ -1940,7 +2005,7 @@ try {
   process.env.TMPDIR = env.TMPDIR;
   browser = await chromium.launch({ headless: true, env, ...(process.env.PLAYWRIGHT_EXECUTABLE_PATH ? { executablePath: process.env.PLAYWRIGHT_EXECUTABLE_PATH } : {}) });
   report.browserVersion = browser.version();
-  const focused = options.shellDefectsOnly || options.staticOnly || options.spaceMotionOnly || options.spaceViewsOnly || options.spaceTrackerOnly || options.loginOnly || options.visualOnly || options.queuesOnly;
+  const focused = options.shellDefectsOnly || options.railIconsOnly || options.staticOnly || options.spaceMotionOnly || options.spaceViewsOnly || options.spaceTrackerOnly || options.loginOnly || options.visualOnly || options.queuesOnly;
   if (!focused) {
     await runPanelWorker(ticket);
     for (const width of report.matrix.widths) for (const theme of report.matrix.themes) for (const textPercent of report.matrix.textPercent) await runScenario(ticket, { width, theme, textPercent });
@@ -1949,6 +2014,7 @@ try {
     for (const theme of report.miniPopout.themes) for (const textPercent of report.miniPopout.textPercent) await runMini(ticket, { width: report.miniPopout.width, theme, textPercent }, "mini-popout", report.miniPopout.height, true);
     await runMini(ticket, { width: 375, theme: "light", textPercent: 100 }, "mini-fallback", 1000, false);
   }
+  if (!focused || options.railIconsOnly) await runRailIcons(ticket);
   if (!focused || options.shellDefectsOnly) await runShellDefects(ticket);
   if (!focused || options.queuesOnly) await runQueues(ticket);
   if (!focused || options.spaceMotionOnly) await runSpaceMotion(ticket);

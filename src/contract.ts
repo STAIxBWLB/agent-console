@@ -19,7 +19,10 @@ export interface ConsolePanelManifest {
   tool: string;
   version: string;
   title: string;
-  /** Area icon name the shell knows (agents, memory, vault, ...); unknown names fall back to a generic glyph. */
+  /**
+   * Area icon name the shell knows (for example agents, memory, vault, space, queues, audit,
+   * decisions, research or reviews). Without a recognized name, use the tool default or generic glyph.
+   */
   icon?: string;
   /** maxAgeMs opts a panel into snapshot reuse for 0-60000 ms; 0 disables reuse. */
   panels: { id: string; title: string; icon?: string; order?: number; maxAgeMs?: number }[];

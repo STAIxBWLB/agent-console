@@ -11,8 +11,9 @@ export const ICONS_PACKAGE = "@tabler/icons";
 export const ICONS_VERSION = "3.50.0";
 /** Tabler names the shell renders. Shell key names (src/contract.ts icon names) map onto these in shell/shell.js. */
 export const ICON_NAMES = [
-  "adjustments-horizontal", "alert-triangle", "arrow-right", "book-2", "box", "check", "external-link",
-  "inbox", "plus", "search", "stack-2", "terminal-2", "user", "x",
+  "adjustments-horizontal", "alert-triangle", "arrow-right", "book-2", "box", "check", "checklist",
+  "external-link", "flask", "history", "inbox", "list-check", "plus", "route", "search", "stack-2",
+  "terminal-2", "user", "users-group", "x",
 ] as const;
 const sha256 = (value: string | Uint8Array) => createHash("sha256").update(value).digest("hex");
 const BOUNDING_BOX = /^<path stroke="none" d="M0 0h24v24H0z" fill="none"\s*\/>$/;
