@@ -1027,16 +1027,51 @@ async function runShellDefects(ticket) {
         ["system", "#view-system:not([hidden])"],
         ["space?view=team", "#view-space:not([hidden]) .space-team-attention"],
       ];
-      for (const [area, target] of areas) {
-        await go(`#/local/${area}`, target);
-        if (width !== 375) continue;
-        const onOneRow = await page.locator(".top").evaluate((top) => {
+      const checkTopBar = async (label, { oneRow = false, wraps = false, fullTitle = false, singleLineStatus = false } = {}) => {
+        const metrics = await page.locator(".top").evaluate((top) => {
           const boxes = [...top.children].filter((el) => el.getClientRects().length).map((el) => el.getBoundingClientRect());
           const centers = boxes.map((box) => box.top + box.height / 2);
-          return Math.max(...centers) - Math.min(...centers) < 1 && boxes.every((box) => box.left >= 0 && box.right <= innerWidth);
+          const title = top.querySelector(".crumbs > span");
+          const status = top.querySelector(".live");
+          const range = document.createRange();
+          range.selectNodeContents(status.querySelector("span:last-child") ?? status);
+          const text = [...range.getClientRects()];
+          const statusBox = status.getBoundingClientRect();
+          return {
+            oneRow: Math.max(...centers) - Math.min(...centers) < 1,
+            inViewport: boxes.every((box) => box.left >= 0 && box.right <= innerWidth),
+            titleVisible: title.clientWidth > 0 && (title.scrollWidth <= title.clientWidth + 1 || title.clientWidth >= 24),
+            fullTitle: title.scrollWidth <= title.clientWidth + 1,
+            fullStatus: text.length > 0 && text.every((box) => box.left >= statusBox.left - 1 && box.right <= statusBox.right + 1 &&
+              box.left >= 0 && box.right <= innerWidth),
+            singleLineStatus: text.length === 1,
+          };
         });
-        if (!onOneRow) find("phone-top-bar", `${area}: top bar controls wrap or leave the viewport.`);
+        if (!metrics.inViewport || !metrics.titleVisible || !metrics.fullStatus ||
+            (oneRow && !metrics.oneRow) || (wraps && metrics.oneRow) || (fullTitle && !metrics.fullTitle) || (singleLineStatus && !metrics.singleLineStatus)) {
+          find("phone-top-bar", `${label}: ${JSON.stringify(metrics)}`);
+        }
+      };
+      if (width === 375) {
+        await page.locator(".top .live").filter({ hasText: /Live/ }).waitFor();
+        for (const [area, target] of areas.slice(0, -1)) {
+          await go(`#/local/${area}`, target);
+          const simpleTitle = area === "inbox" || area === "system";
+          await checkTopBar(area, { oneRow: true, fullTitle: simpleTitle, singleLineStatus: simpleTitle && textPercent === 100 });
+        }
+        // Exercise both production chip labels with the same three-digit pet count.
+        // The static-shell matrix also checks the real node response that produces its label.
+        for (const label of ["Read-only", "1 read-only node"]) {
+          await page.locator("#read-only").evaluate((chip, text) => {
+            chip.textContent = text;
+            chip.hidden = false;
+          }, label);
+          await checkTopBar(label, { fullTitle: true, wraps: label === "1 read-only node" && textPercent === 200 });
+        }
       }
+      const [spaceArea, spaceTarget] = areas.at(-1);
+      await go(`#/local/${spaceArea}`, spaceTarget);
+      if (width === 375) await checkTopBar(spaceArea, { oneRow: true, fullTitle: true });
       const header = await page.locator(".space-header").innerText();
       const attention = await page.locator(".space-team-attention").innerText();
       if (!header.includes("Waiting for agent data.") || /\b0 (working|waiting|blocked|away|idle|projects)\b/.test(header) ||
