@@ -13,6 +13,7 @@ const PING_MS = 60000;
 const SNOOZE_MS = 60 * 60 * 1000;
 const VENDOR = {
   inbox: "inbox", agents: "terminal-2", memory: "stack-2", vault: "book-2", system: "adjustments-horizontal", box: "box", you: "user",
+  space: "users-group", queues: "list-check", audit: "history", decisions: "route", research: "flask", reviews: "checklist",
   review: "check", candidate: "plus", alert: "alert-triangle", close: "x", go: "arrow-right", search: "search", popout: "external-link",
 };
 // Shell icon names stay the public manifest names (src/contract.ts); paths come from vendored Tabler outline, except the acon mark.
@@ -20,7 +21,7 @@ const ICONS = Object.freeze({
   ...Object.fromEntries(Object.entries(VENDOR).map(([name, tabler]) => [name, TABLER[tabler] ?? TABLER.box])),
   brand: ["M6 4h12a3 3 0 0 1 3 3v10a3 3 0 0 1-3 3H6a3 3 0 0 1-3-3V7a3 3 0 0 1 3-3zM7 9l3 3-3 3M12 15h5"],
 });
-const TOOL_ICON = { ahub: "agents", amem: "memory", vmem: "vault" };
+const TOOL_ICON = { ahub: "agents", amem: "memory", vmem: "vault", adec: "decisions", ares: "research", arev: "reviews" };
 const toolIcon = (t) => (t?.icon && Object.hasOwn(ICONS, t.icon) ? t.icon : TOOL_ICON[t?.tool] ?? "box");
 
 const $ = (id) => document.getElementById(id);
@@ -1105,9 +1106,9 @@ function renderRail() {
   $("areas").replaceChildren(
     item(hashFor("inbox"), "inbox", "Inbox", r.area === "inbox", count ? h("span", { class: "badge", "aria-label": `${count} waiting`, text: String(count) }) : null),
     ...readyTools().map((t) => item(hashFor(t.tool), toolIcon(t), t.title, r.area === "tool" && r.tool === t.tool)),
-    ...(spaceTools().length ? [item(spaceHash(), "agents", "Space", r.area === "space")] : []),
-    ...(queueTools().length ? [item(queueHash(), "review", "Queues", r.area === "queues")] : []),
-    ...(auditAvailable() ? [item(hashFor("~audit"), "system", "Audit", r.area === "audit")] : []),
+    ...(spaceTools().length ? [item(spaceHash(), "space", "Space", r.area === "space")] : []),
+    ...(queueTools().length ? [item(queueHash(), "queues", "Queues", r.area === "queues")] : []),
+    ...(auditAvailable() ? [item(hashFor("~audit"), "audit", "Audit", r.area === "audit")] : []),
     item(hashFor("system"), "system", "System", r.area === "system", issues ? h("span", { class: "badge warn", "aria-label": `${issues} issues`, text: "!" }) : null),
   );
   if (focused) $("areas").querySelector(`a[href="${CSS.escape(focused)}"]`)?.focus({ preventScroll: true });

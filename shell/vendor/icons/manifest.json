@@ -35,20 +35,45 @@
       "bytes": 360,
       "sha256": "012d69548a769f4287e0af4c535b2cdf6e40457651de8078c4e588f0488952d6"
     },
+    "checklist": {
+      "source": "icons/outline/checklist.svg",
+      "bytes": 493,
+      "sha256": "b45866d7f9af810ca0245c91ed8476172616c4dcc6904f2a0f0812ea5002094e"
+    },
     "external-link": {
       "source": "icons/outline/external-link.svg",
       "bytes": 465,
       "sha256": "21623891fb11b028b31ad59e8f864592ea1fcb3900607e70366f9157dc107b7a"
+    },
+    "flask": {
+      "source": "icons/outline/flask.svg",
+      "bytes": 454,
+      "sha256": "cdb463d1fe72491ff2c16f03e3cb26e866bf576b04b1a916cd8f2a07425ecb5c"
+    },
+    "history": {
+      "source": "icons/outline/history.svg",
+      "bytes": 409,
+      "sha256": "a0ade047b62f42441fdf3c157b751452cf7ee7ce92b336329eff20d8c44de8f8"
     },
     "inbox": {
       "source": "icons/outline/inbox.svg",
       "bytes": 460,
       "sha256": "a10a87ce0c47a8f3eca284fa371b8340a880ee10602bc15ede0162bb518ad5a5"
     },
+    "list-check": {
+      "source": "icons/outline/list-check.svg",
+      "bytes": 535,
+      "sha256": "d096b8a4a329dfef6a5325d1789860536bdadf9896a9189a60fcf594813d77a5"
+    },
     "plus": {
       "source": "icons/outline/plus.svg",
       "bytes": 379,
       "sha256": "c273c746b4db19bebe87aaad5142f649c8e60cecfeb63d457ad4633d9907d17d"
+    },
+    "route": {
+      "source": "icons/outline/route.svg",
+      "bytes": 499,
+      "sha256": "f3221c089a05868154d9fed0251899ca39aaaf7fc5a200f318d1791b6e0e107a"
     },
     "search": {
       "source": "icons/outline/search.svg",
@@ -70,6 +95,11 @@
       "bytes": 433,
       "sha256": "89eb991dd629ba6ad556608bf70528de1e1ca7801a3c9d5566d4f1506e4404c6"
     },
+    "users-group": {
+      "source": "icons/outline/users-group.svg",
+      "bytes": 622,
+      "sha256": "257522e6da5bc1e67efda5de77595340fdfea780d6bfb8d5f8d594687a3e623c"
+    },
     "x": {
       "source": "icons/outline/x.svg",
       "bytes": 378,
@@ -79,13 +109,13 @@
   "files": {
     "icons.js": {
       "source": "icons/outline/*.svg",
-      "bytes": 1522,
-      "sha256": "aea8541cf512d3295e016f8961a4174a03f9aa412da70f7f5ed6bf991e82f95c"
+      "bytes": 2338,
+      "sha256": "41bf31e134503dcf66fd690e150d3bff136a5f7845e865c0f1dc0c635fad70f9"
     },
     "NOTICE": {
       "source": "LICENSE",
       "bytes": 1232,
-      "sha256": "f19a42247b6cdda493c0fa2ec2f9c6f8f5fa9c939120df2db280ac269e874c12"
+      "sha256": "14371e920876977bbaa54b37e4bb1dc2e292fe4aa7b2d74cde960d5b787df82e"
     }
   }
 }

@@ -10,6 +10,10 @@
 
 - Keep the phone header on one row when controls fit, wrap it when needed, and keep three-digit Inbox badges on one line. Show a waiting state before the first Space scene, clean up card and cache labels, preserve segmented dividers when options wrap, improve dark-theme pet sprite contrast, and use the shell spacing scale in Queues (#161 T1).
 
+### Added
+
+- Give the shell rail distinct Tabler icons for Space, Queues, Audit, Decisions, Research and Agent Review. The six manifest icon names are additive in API 1, and recognized manifest icons still take precedence. The total size of `shell/vendor/` increases by 1,858 bytes (including the icon manifest).
+
 ## [0.4.0] - 2026-12-01
 
 ### Changed
