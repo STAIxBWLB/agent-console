@@ -257,7 +257,11 @@ export function createSpaceFlowCanvas(root, host) {
   });
   for (const event of ["pointerup", "pointercancel", "lostpointercapture"]) root.addEventListener(event, (e) => pointers.delete(e.pointerId));
   viewport.addEventListener("click", (event) => {
-    if (dragged) { event.preventDefault(); event.stopImmediatePropagation(); dragged = false; return; }
+    if (dragged) {
+      dragged = false;
+      // Suppress a pointer click after panning, but keep synthetic keyboard activation.
+      if (event.detail !== 0) { event.preventDefault(); event.stopImmediatePropagation(); return; }
+    }
     if (!event.target.closest("button,[data-flow-edge]")) clear(true);
   }, true);
   root.addEventListener("keydown", (event) => {
