@@ -63,7 +63,13 @@ jobs:
           CLOSING_REFS_RESULT: ${{ needs.closing-refs.result }}
         run: |
           echo "check: $CHECK_RESULT, closing-refs: $CLOSING_REFS_RESULT"
-          [ "$CHECK_RESULT" = success ] || exit 1
-          if [ "$GITHUB_EVENT_NAME" = pull_request ]; then
-            [ "$CLOSING_REFS_RESULT" = success ] || exit 1
+          status=0
+          if [ "$CHECK_RESULT" != success ]; then
+            echo "check ended with $CHECK_RESULT. Open the check matrix job log in this run."
+            status=1
           fi
+          if [ "$GITHUB_EVENT_NAME" = pull_request ] && [ "$CLOSING_REFS_RESULT" != success ]; then
+            echo "closing-refs ended with $CLOSING_REFS_RESULT. Open the closing-refs / closing-refs job log in this run."
+            status=1
+          fi
+          exit "$status"

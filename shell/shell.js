@@ -2394,7 +2394,7 @@ function snapshotCacheCard() {
       }) : h("p", { class: "sub", text: "No snapshot requests measured yet." }));
   });
   return h("details", { class: "card wide snapshot-cache", "data-snapshot-cache": "true", open: $("view-system").querySelector(".snapshot-cache")?.open },
-    h("summary", { "data-fid": "snapshot-cache", text: "Snapshot cache" }),
+    h("summary", { "data-fid": "snapshot-cache" }, h("h2", { text: "Snapshot cache" })),
     h("p", { class: "sub", text: "Counts are per tool and panel. Provider timings use the latest 128 calls; cache hits do not add timing samples." }),
     ...(sections.length ? sections : [h("p", { class: "sub", text: "This node does not report snapshot cache diagnostics." })]));
 }

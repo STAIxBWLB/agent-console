@@ -79,7 +79,12 @@ jobs:
           NODE
       - run: bun install --frozen-lockfile
       - name: Documentation stamps are fresh at the tagged commit
-        run: bun run --no-install check-docs --require-fresh
+        run: |
+          bun run --no-install check-docs --require-fresh || {
+            status=$?
+            echo 'See README "Release" for how to review and restamp the docs on main before tagging.'
+            exit "$status"
+          }
       - name: Verify npm package dry-run
         run: npm pack --dry-run --ignore-scripts
       - name: Stage the npm tarball for validation

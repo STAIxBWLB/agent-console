@@ -1247,12 +1247,13 @@ async function runShellDefects(ticket) {
       const cache = page.locator("[data-snapshot-cache]");
       const cacheTable = await cache.evaluate((card) => ({
         collapsed: card.tagName === "DETAILS" && !card.open,
+        heading: card.querySelector(":scope > summary > h2")?.textContent,
         caption: card.querySelector(".ui-table caption")?.textContent ?? "",
         headers: [...card.querySelectorAll(".ui-table th[scope=col]")].map((header) => header.textContent),
         tabular: getComputedStyle(card.querySelector(".ui-table") ?? card).fontVariantNumeric.includes("tabular-nums"),
       }));
       const cacheHeaders = ["Tool / panel", "Namespace", "Hits", "Misses", "Stale", "Provider p50 (ms)", "Provider p95 (ms)", "Timing samples"];
-      if (!cacheTable.collapsed || !cacheTable.caption || cacheTable.headers.join() !== cacheHeaders.join() || !cacheTable.tabular) {
+      if (!cacheTable.collapsed || cacheTable.heading !== "Snapshot cache" || !cacheTable.caption || cacheTable.headers.join() !== cacheHeaders.join() || !cacheTable.tabular) {
         find("snapshot-cache-table", JSON.stringify(cacheTable));
       }
       const metrics = await cache.locator(".ui-table tbody tr td:last-child").allTextContents();
@@ -1282,6 +1283,12 @@ async function runShellDefects(ticket) {
         find("segmented-dividers", JSON.stringify(dividers));
       }
       await capture(page, scenario, "shell-defects-system");
+      if (textPercent === 100) {
+        const key = `${width}-${theme}-100-snapshot-cache-collapsed`;
+        const screenshot = `${key}.png`;
+        await cache.locator(":scope > summary").screenshot({ path: join(options.output, screenshot) });
+        report.captures.push({ key, ...scenario, view: "snapshot-cache-collapsed", screenshot });
+      }
       if (width === 1440 && theme === "light" && cacheTable.collapsed) {
         await cache.locator("summary").click();
         await cache.locator(".ui-table").waitFor();

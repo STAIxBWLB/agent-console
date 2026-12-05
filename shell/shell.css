@@ -356,6 +356,7 @@ button.link { padding: 0; border: 0; background: none; text-decoration: underlin
 .list li:last-child { border-bottom: 0; padding-bottom: 0; }
 .list .meta { color: var(--acon-text-2); }
 .snapshot-cache > summary { align-content: center; min-height: 44px; font-weight: 650; cursor: pointer; }
+.snapshot-cache > summary > h2 { display: inline; margin: 0; font: inherit; }
 .snapshot-cache .ui-table-block { margin-top: var(--acon-space-2); }
 /* The container paints the one-pixel gaps, and each row fills the available width. */
 .segmented { display: inline-flex; flex-wrap: wrap; gap: 1px; max-width: 100%; background: var(--acon-line-control); border: 1px solid var(--acon-line-control); border-radius: var(--acon-radius-2); overflow: hidden; }
@@ -729,7 +730,8 @@ body.pip { margin: 0; overflow-y: auto; }
 .space-board, .space-board-group { min-width: 0; max-width: 100%; }
 .space-board-group { margin-bottom: var(--acon-space-5); }
 .space-board-group-summary > summary { align-content: center; min-height: 44px; padding: var(--acon-space-2); border: 1px solid var(--acon-line); border-radius: var(--acon-radius-2); background: var(--acon-surface); cursor: pointer; }
-.space-board-group-summary > summary .sub { margin-inline-start: var(--acon-space-2); }
+.space-board-group-summary > summary > h2 { display: inline; margin: 0; font-size: inherit; font-weight: bold; }
+.space-board-group-summary > summary .sub { margin-inline-start: var(--acon-space-2); font-weight: normal; }
 .space-board-group-summary > .space-board-columns { margin-top: var(--acon-space-2); }
 .space-board-group > h2 { font-size: var(--acon-text-lg); overflow-wrap: anywhere; }
 .space-board-columns { display: grid; grid-auto-flow: column; grid-auto-columns: minmax(220px, 1fr); gap: var(--acon-space-3); overflow-x: auto; max-width: 100%; padding: var(--acon-space-1); align-items: start; }
