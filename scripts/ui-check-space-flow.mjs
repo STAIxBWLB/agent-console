@@ -265,6 +265,7 @@ async function canvasMotionProbe({ browser, ticket, report }) {
       await page.keyboard.press("Escape");
       assert(await eventRow.evaluate((node) => document.activeElement === node));
       await page.locator(".flow-canvas-activity > summary").click();
+      await page.waitForFunction(() => localStorage.getItem("acon.space.flowActivity") === "closed");
       await page.reload();
       await page.locator('[data-node="echo:a49"]').waitFor({ state: "attached" });
       assert.equal(await page.locator(".flow-canvas-activity").evaluate((node) => node.open), false);
@@ -307,6 +308,7 @@ export async function runFlowCanvas({ browser, ticket, report, output }) {
         const overlaps = (a, b) => a.left < b.right - 0.5 && b.left < a.right - 0.5 && a.top < b.bottom - 0.5 && b.top < a.bottom - 0.5;
         const visibleControls = [...root.querySelectorAll("button")].filter((node) => node.checkVisibility({ visibilityProperty: true }));
         return {
+          area: [area.width, area.height], nodeBounds: [Math.min(...nodes.map((box) => box.left)) - area.left, Math.min(...nodes.map((box) => box.top)) - area.top, Math.max(...nodes.map((box) => box.right)) - area.right, Math.max(...nodes.map((box) => box.bottom)) - area.bottom],
           noOverlap: nodes.every((box, i) => !nodes.slice(i + 1).some((other) => overlaps(box, other))),
           fits: nodes.every((box) => box.left >= area.left - 1 && box.right <= area.right + 1 && box.top >= area.top - 1 && box.bottom <= area.bottom + 1),
           controlsSeparate: !overlaps(controls, activity),
@@ -331,7 +333,7 @@ export async function runFlowCanvas({ browser, ticket, report, output }) {
         await page.locator("#space-project").selectOption("demo:g0");
         assert.equal(await canvas.locator("[data-lane]").count(), 1);
         await page.locator(".space-summary").getByRole("button", { name: /^\d+ waiting$/ }).click();
-        assert.equal(await canvas.locator('[data-node="demo:a0"]').getAttribute("data-dim"), "true");
+        await canvas.locator('[data-node="demo:a0"][data-dim="true"]').waitFor({ state: "attached" });
         assert.equal(await canvas.locator('[data-node="demo:a1"]').getAttribute("data-dim"), "false");
         await viewport.focus();
         await page.keyboard.press("Equal");

@@ -146,8 +146,10 @@ export function createSpaceRenderer(root, host) {
   const summaryWaiting = h("p", { class: "sub", role: "status", hidden: true });
   const tabs = h("div", { class: "space-section-tabs segmented", role: "group", "aria-label": "Space sections" });
   const project = h("select", { id: "space-project", "aria-label": "Project", onchange: () => choose({ group: project.value }) });
-  const header = h("header", { class: "space-header" }, h("h1", { class: "lead", id: "space-lead", text: "Space" }), summaryWaiting, summary,
-    h("div", { class: "space-header-controls" }, tabs, h("label", { class: "space-project-label", for: "space-project" }, "Project", project)));
+  const projectLabel = h("label", { class: "space-project-label", for: "space-project" }, "Project", project);
+  const headerControls = h("div", { class: "space-header-controls" }, tabs, projectLabel);
+  const canvasFilters = h("details", { class: "space-canvas-filters", hidden: true }, h("summary", { class: "btn", text: "Filters" }));
+  const header = h("header", { class: "space-header" }, h("h1", { class: "lead", id: "space-lead", text: "Space" }), summaryWaiting, summary, headerControls);
   const boardRoot = h("section", { class: "space-board", hidden: true });
   const trackerQuery = h("input", { id: "space-tracker-q", type: "search", class: "space-tracker-q", autocomplete: "off", spellcheck: "false",
     placeholder: "Filter by title, project, owner or #number", onchange: () => choose({ q: trackerQuery.value.trim() }),
@@ -160,7 +162,17 @@ export function createSpaceRenderer(root, host) {
   const flowButtons = ["canvas", "list"].map((mode) => h("button", { type: "button", text: mode === "canvas" ? "Canvas" : "List",
     "data-flow-view": mode, onclick: () => choose({ flow: mode }) }));
   const flowSwitch = h("div", { class: "space-flow-switch segmented", role: "group", "aria-label": "Flow view", hidden: true }, flowButtons);
-  header.append(flowSwitch);
+  headerControls.append(flowSwitch, canvasFilters);
+  function placeCanvasFilters(canvasVisible) {
+    const compact = canvasVisible && window.innerWidth <= 720;
+    if (compact === !canvasFilters.hidden) return;
+    canvasFilters.hidden = !compact;
+    if (compact) canvasFilters.append(summary, projectLabel);
+    else {
+      header.insertBefore(summary, headerControls);
+      headerControls.insertBefore(projectLabel, flowSwitch);
+    }
+  }
   const teamRoot = h("section", { class: "space-team", tabindex: "-1" });
   const actorPopover = h("aside", { id: "space-actor-popover", class: "space-actor-popover", role: "tooltip", tabindex: "-1", hidden: true,
     onpointerenter: () => { popupHovered = true; cancelPopoverClose(); }, onpointerleave: (event) => { popupHovered = false; endPopoverPointer(popupActor, event.relatedTarget); } });
@@ -403,6 +415,7 @@ export function createSpaceRenderer(root, host) {
     if (selection.view !== "room" || selection.actor) closePopover();
     const canvasVisible = selection.view === "flow" && selection.flow !== "list";
     const canvasModel = model.canvas ?? model;
+    placeCanvasFilters(canvasVisible);
     activity.observe(canvasModel);
     flow.setVisible(selection.view === "flow" && !canvasVisible && !root.hidden);
     board.setVisible(selection.view === "board" && !root.hidden);
@@ -590,6 +603,7 @@ export function createSpaceRenderer(root, host) {
     geometry = next;
     // Team, Flow and Board use responsive CSS; only Room has measured scene geometry.
     if (lastModel && !root.hidden && selection.view === "room") update(lastModel, true);
+    if (selection.view === "flow" && selection.flow === "canvas") placeCanvasFilters(true);
   });
   observer.observe(root);
   return { update, setRoute, enter, hide() { closePopover(); board.setVisible(false); tracker.setVisible(false); flow.setVisible(false); canvas?.setVisible(false); views?.suspend(); }, get viewStats() { return views?.stats ?? { view: "flat", renderCount: 0, pendingFrames: 0 }; }, destroy() { closePopover(); observer.disconnect(); document.removeEventListener("keydown", onDetailKey, true); team.destroy(); flow.destroy(); canvas?.destroy(); board.destroy(); tracker.destroy(); views?.destroy(); root.replaceChildren(); } };

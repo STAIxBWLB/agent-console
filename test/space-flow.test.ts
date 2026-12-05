@@ -4,7 +4,13 @@ import { runInNewContext } from "node:vm";
 import { harness } from "./space-team.test.ts";
 
 const source = readFileSync(new URL("../shell/space-flow.js", import.meta.url), "utf8");
-const { createActivityBuffer, flowEdges, createSpaceFlow } = runInNewContext(`${source.replace(/^import .*;$/gm, "").replace(/^export /gm, "")}\n({createActivityBuffer,flowEdges,createSpaceFlow})`);
+const canvasSource = readFileSync(new URL("../shell/space-flow-canvas.js", import.meta.url), "utf8");
+const sourceForTest = (text: string) => text.replace(/^import .*;$/gm, "").replace(/^export /gm, "");
+const { createActivityBuffer, flowEdges, createSpaceFlow, flowCanvasLayout, flowBand } = runInNewContext(
+  `${sourceForTest(source)}
+${sourceForTest(canvasSource)}
+({createActivityBuffer,flowEdges,createSpaceFlow,flowCanvasLayout,flowBand})`,
+);
 const actors = [{ id: "a", name: "Sender", group: "alpha" }, { id: "b", name: "Recipient", group: "alpha" }];
 const message = (at = "one", from = "a", to = "b") => ({ kind: "message", from, to, at, label: "Task" });
 const model = (links: unknown[]) => ({ actors, links });
@@ -220,8 +226,7 @@ test("Flow pet inventory changes refresh avatars with unchanged facts and stable
   const writes = h.writes; h.renderer.update({ ...h.model, sampledAt: 2 }); expect(h.writes).toBe(writes);
 });
 
-test("canvas bands leave node coordinates unchanged and use the specified thresholds", async () => {
-  const { flowBand, flowCanvasLayout } = await import("../shell/space-flow-canvas.js");
+test("canvas bands leave node coordinates unchanged and use the specified thresholds", () => {
   expect([0.25, 0.49, 0.5, 0.79, 0.8, 1.19, 1.2, 2].map((zoom) => flowBand(zoom)))
     .toEqual(["overview", "overview", "compact", "compact", "standard", "standard", "detail", "detail"]);
   const groups = Array.from({ length: 10 }, (_, i) => ({ id: `g${i}`, title: `Hub ${i}` }));
@@ -240,8 +245,7 @@ test("canvas bands leave node coordinates unchanged and use the specified thresh
   }
 });
 
-test("canvas activity is bounded and active, recent and unknown actions differ", async () => {
-  const { flowCanvasLayout } = await import("../shell/space-flow-canvas.js");
+test("canvas activity is bounded and active, recent and unknown actions differ", () => {
   let now = 1000;
   const buffer = createActivityBuffer({ now: () => now });
   const actors = [{ id: "a", state: "working", name: "Agent A", group: "alpha", marks: [{ kind: "activity", text: "memory" }] },
