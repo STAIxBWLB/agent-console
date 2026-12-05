@@ -59,8 +59,6 @@ jobs:
         with:
           node-version: "24"
           package-manager-cache: false
-      - name: Documentation stamps are fresh at the tagged commit
-        run: node scripts/check-docs.mjs --require-fresh
       - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2
         with:
           bun-version: 1.4.4
@@ -80,6 +78,8 @@ jobs:
           if (!headings.some(line => line.startsWith(prefix) && /^[0-9]{4}-[0-9]{2}-[0-9]{2}$/.test(line.slice(prefix.length)))) throw new Error('CHANGELOG needs a dated section for this version; Unreleased is insufficient');
           NODE
       - run: bun install --frozen-lockfile
+      - name: Documentation stamps are fresh at the tagged commit
+        run: bun run --no-install check-docs --require-fresh
       - name: Verify npm package dry-run
         run: npm pack --dry-run --ignore-scripts
       - name: Stage the npm tarball for validation

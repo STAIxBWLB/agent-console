@@ -5,7 +5,7 @@ on:
     branches: [main]
   pull_request:
     # labeled: adding ci:macos starts a run with the macOS leg (#114).
-    types: [opened, synchronize, reopened, labeled]
+    types: [opened, synchronize, reopened, labeled, edited]
   workflow_dispatch:
 permissions:
   contents: read
@@ -42,18 +42,28 @@ jobs:
         run: bun run check
       - run: npm pack --dry-run --ignore-scripts
 
-  # The one required check for main (#64): fails on any non-success gating result, skips and cancels included.
+  closing-refs:
+    if: github.event_name == 'pull_request'
+    permissions:
+      contents: read
+      pull-requests: read
+    uses: STAIxBWLB/repo-tools/.github/workflows/closing-refs.yml@82424e6db25023884254f7dd2325189b8e6b931f
+
+  # The one required check for main (#64): both checks must succeed on PRs.
   ci-ok:
     name: ci-ok
     if: always()
-    needs: [check]
+    needs: [check, closing-refs]
     runs-on: ubuntu-latest
     timeout-minutes: 2
     steps:
-      - name: Every gating job succeeded
+      - name: Every applicable gating job succeeded
         env:
-          RESULTS: ${{ join(needs.*.result, ' ') }}
+          CHECK_RESULT: ${{ needs.check.result }}
+          CLOSING_REFS_RESULT: ${{ needs.closing-refs.result }}
         run: |
-          echo "gating results: $RESULTS"
-          for r in $RESULTS; do [ "$r" = success ] || { echo "a gating job ended $r; open the failed check job log in this run"; exit 1; }; done
-          [ -n "$RESULTS" ] || { echo "no gating job ran; check the ci-ok needs list"; exit 1; }
+          echo "check: $CHECK_RESULT, closing-refs: $CLOSING_REFS_RESULT"
+          [ "$CHECK_RESULT" = success ] || exit 1
+          if [ "$GITHUB_EVENT_NAME" = pull_request ]; then
+            [ "$CLOSING_REFS_RESULT" = success ] || exit 1
+          fi
