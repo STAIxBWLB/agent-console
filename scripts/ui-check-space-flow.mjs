@@ -16,7 +16,7 @@ async function enterFlow(page, ticket, textPercent) {
   await page.goto((await ticket()).url);
   await page.evaluate((size) => {
     document.documentElement.style.fontSize = `${size}%`;
-    location.hash = "#/local/space?view=flow";
+    location.hash = "#/local/space?view=flow&flow=list";
   }, textPercent);
   await page.locator(".space-flow:not([hidden])").waitFor();
   // Both producer responses must be rendered before observing an unchanged poll.
@@ -198,4 +198,162 @@ export async function runSpaceFlow({ browser, ticket, report, output }) {
   }
   await changedLinkProbe({ browser, ticket, report });
   await staleGraceProbe({ browser, ticket, report, output });
+}
+
+async function installCanvasFixture(page, observation = () => false) {
+  const at = new Date(Date.now() - 10000).toISOString();
+  await page.route("**/p/*/snapshot", async (route) => {
+    if (route.request().postDataJSON()?.panel !== "space") { await route.continue(); return; }
+    const response = await fetchFullSnapshot(route);
+    const body = await response.json();
+    const echo = new URL(route.request().url()).pathname.includes("/echo/");
+    const states = ["working", "waiting", "blocked", "idle", "away"];
+    const resources = ["memory", "hub", "files", "shell", "network", "model"];
+    const groups = Array.from({ length: 5 }, (_, index) => ({ id: `g${index}`, title: `${echo ? "Echo" : "Demo"} hub ${index + 1}` }));
+    const actors = Array.from({ length: 50 }, (_, index) => ({
+      id: `a${index}`, name: `Agent ${index + 1}`, group: groups[Math.floor(index / 10)].id, state: states[index % 5],
+      roles: ["implementer"], since: at,
+      marks: [{ kind: "activity", text: resources[index % 6] }], link: { tool: echo ? "echo" : "demo", panel: "notes" },
+    }));
+    const links = Array.from({ length: 75 }, (_, index) => ({
+      kind: "message", from: actors[index % 50].id, to: actors[(index + 1 + Math.floor(index / 50)) % 50].id, at,
+    }));
+    if (!echo && observation()) links.push({ kind: "message", from: "a49", to: "a0", at, label: "Canvas motion probe" });
+    const zones = groups.flatMap(({ id }) => ["queue", "work", "review", "done"].map((kind, index) => ({
+      id: `${id}-${kind}`, group: id, kind, title: kind, count: index + 1,
+    })));
+    await fulfillSnapshotFixture(route, response, { ...body, scene: { groups, actors, links, zones, cards: [] } });
+  });
+}
+
+async function canvasMotionProbe({ browser, ticket, report }) {
+  for (const reducedMotion of ["no-preference", "reduce"]) {
+    const context = await browser.newContext({ viewport: { width: 1440, height: 900 }, reducedMotion });
+    const page = await context.newPage();
+    page.setDefaultTimeout(12000);
+    let observe = false;
+    try {
+      await installCanvasFixture(page, () => observe);
+      await page.goto((await ticket()).url);
+      await page.evaluate(() => { location.hash = "#/local/space?view=flow&flow=canvas"; });
+      const view = page.locator(".flow-canvas-viewport");
+      await page.locator('[data-node="echo:a49"]').waitFor({ state: "attached" });
+      await view.focus();
+      for (let i = 0; i < 8; i++) await page.keyboard.press("-");
+      assert.equal(await view.getAttribute("data-band"), "overview");
+      const action = view.locator('[data-kind="action"][data-active="true"] .flow-edge-stroke').first();
+      const animation = await action.evaluate((node) => getComputedStyle(node).animationName);
+      assert.equal(animation, reducedMotion === "reduce" ? "none" : "flow-action-dash");
+      await page.evaluate(() => {
+        const viewport = document.querySelector(".flow-canvas-viewport");
+        globalThis.pulseCount = 0;
+        new MutationObserver((changes) => {
+          for (const change of changes) globalThis.pulseCount += [...change.addedNodes].filter((node) => node.matches?.("[data-flow-pulse]")).length;
+        }).observe(viewport, { subtree: true, childList: true });
+      });
+      observe = true;
+      const eventRow = page.locator(".flow-canvas-feed button").filter({ hasText: "Canvas motion probe" });
+      await eventRow.waitFor();
+      const target = view.locator('[data-kind="message"][aria-label="message: Agent 50 to Agent 1"]').first();
+      if (reducedMotion === "reduce") assert.equal(await target.getAttribute("data-new"), "true");
+      const reply = await page.waitForResponse((response) => isSpaceResponse(response), { timeout: 15000 });
+      await reply.finished();
+      await settle(page);
+      assert.equal(await page.evaluate(() => globalThis.pulseCount), reducedMotion === "reduce" ? 0 : 1);
+      await eventRow.click();
+      assert.equal(await target.getAttribute("data-selected"), "true");
+      await page.keyboard.press("Escape");
+      assert(await eventRow.evaluate((node) => document.activeElement === node));
+      await page.locator(".flow-canvas-activity > summary").click();
+      await page.reload();
+      await page.locator('[data-node="echo:a49"]').waitFor({ state: "attached" });
+      assert.equal(await page.locator(".flow-canvas-activity").evaluate((node) => node.open), false);
+    } catch (error) {
+      report.findings.push({ kind: "space-flow-canvas-motion", reducedMotion, detail: error.message });
+    } finally { await context.close(); }
+  }
+}
+
+export async function runFlowCanvas({ browser, ticket, report, output }) {
+  for (const width of [375, 768, 1024, 1440]) for (const theme of ["light", "dark"]) for (const palette of ["default", "maru"]) for (const textPercent of [100, 200]) {
+    const key = `flow-canvas-${width}-${theme}-${palette}-${textPercent}`;
+    const coarse = width === 768 || width === 1024;
+    const context = await browser.newContext({ viewport: { width, height: 1000 }, colorScheme: theme,
+      reducedMotion: "reduce", hasTouch: coarse, isMobile: coarse });
+    const page = await context.newPage();
+    page.setDefaultTimeout(8000);
+    try {
+      await installCanvasFixture(page);
+      const url = new URL((await ticket()).url);
+      url.searchParams.set("palette", palette);
+      await page.goto(url.href);
+      await page.evaluate((size) => {
+        document.documentElement.style.fontSize = `${size}%`;
+        location.hash = "#/local/space?view=flow";
+      }, textPercent);
+      const canvas = page.locator(".space-flow-canvas:not([hidden])");
+      const viewport = canvas.locator(".flow-canvas-viewport");
+      await canvas.locator('[data-node="echo:a49"]').waitFor({ state: "attached" });
+      await settle(page);
+      assert.equal(await canvas.locator("[data-lane]").count(), 11);
+      assert.equal(await canvas.locator("[data-node]").count(), 106);
+      assert.equal(await canvas.locator('[data-flow-edge][data-kind="message"]').count(), 150);
+      const snapshot = await canvas.evaluate((root) => {
+        const area = root.querySelector(".flow-canvas-viewport").getBoundingClientRect();
+        const controls = root.querySelector(".flow-canvas-zoom").getBoundingClientRect();
+        const activity = root.querySelector(".flow-canvas-activity").getBoundingClientRect();
+        const lane = root.querySelector('[data-lane="demo:g0"]');
+        const nodes = [...root.querySelectorAll("[data-node]")].map((node) => node.getBoundingClientRect());
+        const overlaps = (a, b) => a.left < b.right - 0.5 && b.left < a.right - 0.5 && a.top < b.bottom - 0.5 && b.top < a.bottom - 0.5;
+        const visibleControls = [...root.querySelectorAll("button")].filter((node) => node.checkVisibility({ visibilityProperty: true }));
+        return {
+          noOverlap: nodes.every((box, i) => !nodes.slice(i + 1).some((other) => overlaps(box, other))),
+          fits: nodes.every((box) => box.left >= area.left - 1 && box.right <= area.right + 1 && box.top >= area.top - 1 && box.bottom <= area.bottom + 1),
+          controlsSeparate: !overlaps(controls, activity),
+          height: Math.min(...visibleControls.map((item) => item.getBoundingClientRect().height)),
+          coarse: matchMedia("(pointer: coarse)").matches,
+          lane: lane.querySelector(".flow-lane-tally").textContent,
+          order: [...lane.querySelectorAll("[data-node]")].map((node) => node.dataset.node),
+        };
+      });
+      assert(snapshot.noOverlap && snapshot.fits && snapshot.controlsSeparate, JSON.stringify(snapshot));
+      assert.deepEqual(snapshot.order, Array.from({ length: 10 }, (_, index) => `demo:a${index}`));
+      assert.match(snapshot.lane, /^22222queue 1work 2review 3done 4$/);
+      if (coarse) assert(snapshot.coarse && snapshot.height >= 44, `Coarse controls: ${JSON.stringify(snapshot)}`);
+      await fitsPage(page, key);
+      assert.equal(await canvas.getByRole("button", { name: "Fit canvas" }).innerText(), "AUTO");
+      if (width === 1440 && textPercent === 100) {
+        await viewport.focus();
+        await page.keyboard.press("-");
+        await page.keyboard.press("ArrowRight");
+        await page.keyboard.press("0");
+        assert.equal(await canvas.getByRole("button", { name: "Fit canvas" }).innerText(), "AUTO");
+        await page.locator("#space-project").selectOption("demo:g0");
+        assert.equal(await canvas.locator("[data-lane]").count(), 1);
+        await page.locator(".space-summary").getByRole("button", { name: /^\d+ waiting$/ }).click();
+        assert.equal(await canvas.locator('[data-node="demo:a0"]').getAttribute("data-dim"), "true");
+        assert.equal(await canvas.locator('[data-node="demo:a1"]').getAttribute("data-dim"), "false");
+        await viewport.focus();
+        await page.keyboard.press("Equal");
+        assert.notEqual(await viewport.getAttribute("data-band"), "overview");
+        const resource = canvas.locator('[data-node="resource:memory"]');
+        await resource.focus();
+        await page.keyboard.press("Enter");
+        await canvas.locator(".flow-canvas-detail:not([hidden])").waitFor();
+        await page.keyboard.press("Escape");
+        await canvas.locator(".flow-canvas-detail").waitFor({ state: "hidden" });
+        assert(await resource.evaluate((node) => document.activeElement === node));
+        await page.getByRole("group", { name: "Flow view" }).getByRole("button", { name: "List" }).click();
+        await page.locator(".space-flow:not([hidden])").waitFor();
+        await page.reload();
+        await page.locator(".space-flow:not([hidden])").waitFor();
+      }
+      const screenshot = `${key}.png`;
+      await page.screenshot({ path: join(output, screenshot) });
+      report.captures.push({ key, screenshot, width, theme, textPercent, view: "space-flow-canvas" });
+    } catch (error) {
+      report.findings.push({ capture: key, kind: "space-flow-canvas", detail: error.message.slice(0, 2000) });
+    } finally { await context.close(); }
+  }
+  await canvasMotionProbe({ browser, ticket, report });
 }

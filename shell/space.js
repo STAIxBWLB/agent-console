@@ -1,6 +1,7 @@
 import { createSpaceBoard } from "./space-board.js";
 import { createSpaceTracker } from "./space-tracker.js";
 import { createActivityBuffer, createSpaceFlow, flowRelativeTime } from "./space-flow.js";
+import { createSpaceFlowCanvas } from "./space-flow-canvas.js";
 import { createSpaceTeam, focusSpaceControl } from "./space-team.js";
 import { createSpaceViewController } from "./space-view.js";
 
@@ -33,6 +34,12 @@ export function mergeSpaceScenes(entries) {
     model.links.push(...(scene.links ?? []).map((l) => ({ kind: l.kind, from: key(l.from), to: key(l.to), label: l.label, at: l.at })));
     for (const k of Object.keys(model.dropped)) model.dropped[k] += entry.dropped?.[k] ?? 0;
   }
+  // Flow charts every producer's bounded scene without raising the limits of Room and the list views.
+  const canvasActors = new Set(model.actors.map((actor) => actor.id));
+  Object.defineProperty(model, "canvas", { value: { ...model, dropped: { ...model.dropped },
+    actors: model.actors.map((actor) => ({ ...actor })), cards: model.cards.map((card) => ({ ...card })),
+    links: model.links.filter((link) => canvasActors.has(link.from) && canvasActors.has(link.to)),
+  } });
   for (const k of Object.keys(SPACE_CAPS)) {
     model.dropped[k] += Math.max(0, model[k].length - SPACE_CAPS[k]);
     model[k] = model[k].slice(0, SPACE_CAPS[k]);
@@ -149,6 +156,11 @@ export function createSpaceRenderer(root, host) {
   const trackerRoot = h("section", { class: "space-tracker", hidden: true },
     h("div", { class: "space-tracker-header" }, h("label", { class: "space-tracker-label", for: "space-tracker-q" }, "Keyword", trackerQuery)), trackerList);
   const flowRoot = h("section", { class: "space-flow", hidden: true });
+  const canvasRoot = h("section", { class: "space-flow-canvas", hidden: true });
+  const flowButtons = ["canvas", "list"].map((mode) => h("button", { type: "button", text: mode === "canvas" ? "Canvas" : "List",
+    "data-flow-view": mode, onclick: () => choose({ flow: mode }) }));
+  const flowSwitch = h("div", { class: "space-flow-switch segmented", role: "group", "aria-label": "Flow view", hidden: true }, flowButtons);
+  header.append(flowSwitch);
   const teamRoot = h("section", { class: "space-team", tabindex: "-1" });
   const actorPopover = h("aside", { id: "space-actor-popover", class: "space-actor-popover", role: "tooltip", tabindex: "-1", hidden: true,
     onpointerenter: () => { popupHovered = true; cancelPopoverClose(); }, onpointerleave: (event) => { popupHovered = false; endPopoverPointer(popupActor, event.relatedTarget); } });
@@ -156,15 +168,17 @@ export function createSpaceRenderer(root, host) {
   let popupResizeWatching = false, popupViewport = null, popupCloseTimer = 0;
   const detailRoot = h("aside", { class: "space-agent-detail", role: "dialog", "aria-modal": "true", "aria-labelledby": "space-agent-title", tabindex: "-1", hidden: true });
   const content = h("div", { class: "space-content" }, scroll, roster);
-  root.replaceChildren(header, notice, teamRoot, flowRoot, boardRoot, trackerRoot, content, empty, actorPopover, detailRoot);
+  root.replaceChildren(header, notice, teamRoot, flowRoot, canvasRoot, boardRoot, trackerRoot, content, empty, actorPopover, detailRoot);
   let selection = { view: "team", group: "", state: "", actor: "", q: "" };
+  let savedFlow = "canvas";
   let routeQ = "";
   let savedView = "team";
   let returnPoint = null, restorePoint = null, detailSignature = "";
-  try { const saved = localStorage.getItem("acon.space.section"); if (SECTIONS.includes(saved)) savedView = saved; } catch { /* Persistence is optional. */ }
+  try { const saved = localStorage.getItem("acon.space.section"); if (SECTIONS.includes(saved)) savedView = saved; if (localStorage.getItem("acon.space.flowView") === "list") savedFlow = "list"; } catch { /* Persistence is optional. */ }
   const sectionButtons = new Map(), summaryButtons = new Map();
   function choose(patch) {
     const next = { ...selection, actor: "", ...patch };
+    if (next.view !== "flow") delete next.flow;
     host.navigateSpace?.(Object.fromEntries(Object.entries(next).filter(([, value]) => value)));
   }
   for (const [id, title] of [["team", "Team"], ["flow", "Flow"], ["board", "Board"], ["tracker", "Tracker"], ["room", "Room"]]) {
@@ -181,12 +195,19 @@ export function createSpaceRenderer(root, host) {
     if (selection.actor && !params.actor) { restorePoint = returnPoint ?? { pageX: window.scrollX, pageY: window.scrollY, mainTop: root.closest("main")?.scrollTop ?? 0, columnTop: root.closest(".column")?.scrollTop ?? 0, sceneTop: scroll.scrollTop, sceneLeft: scroll.scrollLeft }; returnPoint = null; }
     selection = { actor: params.actor ?? "", view: SECTIONS.includes(params.view) ? params.view : savedView, q: typeof params.q === "string" ? params.q.slice(0, 200) : "",
       group: params.group ?? "", state: ["working", "waiting", "blocked", "away", "idle"].includes(params.state) ? params.state : "" };
+    if (selection.view === "flow") {
+      selection.flow = params.flow === "list" || params.flow === "canvas" ? params.flow : savedFlow;
+      if (selection.flow !== savedFlow) {
+        savedFlow = selection.flow;
+        try { localStorage.setItem("acon.space.flowView", savedFlow); } catch { /* optional preference */ }
+      }
+    }
     if (selection.view !== savedView) {
       savedView = selection.view;
       try { localStorage.setItem("acon.space.section", savedView); } catch { /* Optional persistence. */ }
     }
   }
-  let views = null;
+  let views = null, canvas = null;
   const actorNodes = new Map(), cardNodes = new Map(), zoneNodes = new Map(), linkNodes = new Map(), rosterNodes = new Map();
   const entries = new Map();
   const seenMessages = new Map(), samples = new Map();
@@ -380,8 +401,10 @@ export function createSpaceRenderer(root, host) {
   function update(model, force = false) {
     lastModel = model;
     if (selection.view !== "room" || selection.actor) closePopover();
-    activity.observe(model);
-    flow.setVisible(selection.view === "flow" && !root.hidden);
+    const canvasVisible = selection.view === "flow" && selection.flow !== "list";
+    const canvasModel = model.canvas ?? model;
+    activity.observe(canvasModel);
+    flow.setVisible(selection.view === "flow" && !canvasVisible && !root.hidden);
     board.setVisible(selection.view === "board" && !root.hidden);
     tracker.setVisible(selection.view === "tracker" && !root.hidden);
     const pack = host.packs()[0];
@@ -393,15 +416,29 @@ export function createSpaceRenderer(root, host) {
       else if (at - samples.get(tool) > 3000) sourceGap = true;
       samples.set(tool, at);
     }
-    const sig = JSON.stringify([selection, facts, pack, host.pets().map((p) => p.id)]);
-    if (!force && sig === signature) { if (selection.actor) renderDetail(model); if (layout) layout.at = Math.max(layout.at, sampledAt); return; }
+    const sig = JSON.stringify([selection, facts, pack, host.pets().map((p) => p.id), canvasVisible ? [canvasModel.actors, canvasModel.cards, canvasModel.links] : null]);
+    if (!force && sig === signature) { if (canvasVisible) canvas?.update(canvasModel, selection.group, selection.state); if (selection.actor) renderDetail(canvasVisible ? canvasModel : model); if (layout) layout.at = Math.max(layout.at, sampledAt); return; }
     const factChange = sig !== signature;
     const freshCards = new Set();
     signature = sig;
     root.dataset.spaceSection = selection.view;
     const room = selection.view === "room";
     setHidden(content, !room); setHidden(teamRoot, selection.view !== "team");
-    setHidden(flowRoot, selection.view !== "flow"); setHidden(boardRoot, selection.view !== "board"); setHidden(trackerRoot, selection.view !== "tracker");
+    setHidden(flowRoot, selection.view !== "flow" || canvasVisible);
+    setHidden(canvasRoot, !canvasVisible);
+    setHidden(flowSwitch, selection.view !== "flow");
+    for (const button of flowButtons) button.setAttribute("aria-pressed", String(button.getAttribute("data-flow-view") === selection.flow));
+    if (canvasVisible) {
+      root.dataset.flowView = "canvas";
+      canvas ??= createSpaceFlowCanvas(canvasRoot, { h, sprite, activity, petIds, openActor });
+      canvas.setVisible(!root.hidden);
+      canvas.setDetail(Boolean(selection.actor));
+      canvas.update(canvasModel, selection.group, selection.state);
+    } else {
+      delete root.dataset.flowView;
+      canvas?.setVisible(false);
+    }
+    setHidden(boardRoot, selection.view !== "board"); setHidden(trackerRoot, selection.view !== "tracker");
     // A route change (reload, Back/Forward) wins over the field; typing between route changes is kept.
     if (routeQ !== selection.q) { routeQ = selection.q; if (trackerQuery.value !== routeQ) trackerQuery.value = routeQ; }
     // A section switch (e.g. a Team Board/Flow shortcut) must not leave focus on a now-hidden control.
@@ -428,13 +465,13 @@ export function createSpaceRenderer(root, host) {
     }
     project.value = selection.group;
     const unknownGroup = !model.pending && selection.group && !model.groups.some((g) => g.id === selection.group);
-    renderDetail(model);
+    renderDetail(canvasVisible ? canvasModel : model);
     model = filterSpaceModel(model, selection.group, selection.state);
     if (selection.view === "board") board.update(model, selection.group, selection.state);
     if (selection.view === "tracker") tracker.update(model, selection.q, [selection.group, selection.state]);
-    if (selection.view === "flow") flow.update(model, selection.group, selection.state);
+    if (selection.view === "flow" && !canvasVisible) flow.update(model, selection.group, selection.state);
     if (selection.view === "team") team.update({ ...model, groups: selection.group ? model.groups.filter((g) => g.id === selection.group) : model.groups });
-    const hidden = Object.entries(model.dropped).filter(([, n]) => n > 0).map(([k, n]) => `${n} ${k} omitted`);
+    const hidden = Object.entries((canvasVisible ? canvasModel : model).dropped).filter(([, n]) => n > 0).map(([k, n]) => `${n} ${k} omitted`);
     const message = [...(unknownGroup ? ["Project not in the current scene; showing none. Choose All projects."] : []), ...(model.failed.length ? ["Some space data could not refresh. Last reported states are marked stale; details are in System."] : []), ...hidden].join(" ");
     if (notice.hidden !== !message) notice.hidden = !message;
     setText(notice, message);
@@ -555,5 +592,5 @@ export function createSpaceRenderer(root, host) {
     if (lastModel && !root.hidden && selection.view === "room") update(lastModel, true);
   });
   observer.observe(root);
-  return { update, setRoute, enter, hide() { closePopover(); board.setVisible(false); tracker.setVisible(false); flow.setVisible(false); views?.suspend(); }, get viewStats() { return views?.stats ?? { view: "flat", renderCount: 0, pendingFrames: 0 }; }, destroy() { closePopover(); observer.disconnect(); document.removeEventListener("keydown", onDetailKey, true); team.destroy(); flow.destroy(); board.destroy(); tracker.destroy(); views?.destroy(); root.replaceChildren(); } };
+  return { update, setRoute, enter, hide() { closePopover(); board.setVisible(false); tracker.setVisible(false); flow.setVisible(false); canvas?.setVisible(false); views?.suspend(); }, get viewStats() { return views?.stats ?? { view: "flat", renderCount: 0, pendingFrames: 0 }; }, destroy() { closePopover(); observer.disconnect(); document.removeEventListener("keydown", onDetailKey, true); team.destroy(); flow.destroy(); canvas?.destroy(); board.destroy(); tracker.destroy(); views?.destroy(); root.replaceChildren(); } };
 }
