@@ -275,6 +275,51 @@ async function canvasMotionProbe({ browser, ticket, report }) {
   }
 }
 
+async function checkCanvasInputs(page, canvas, viewport) {
+  const stage = await viewport.boundingBox();
+  assert(stage);
+  const origin = await canvas.locator('[data-node="demo:a0"]').evaluate((node) => [node.style.left, node.style.top]);
+  await viewport.focus();
+  for (let index = 0; index < 8; index++) await page.keyboard.press("-");
+  assert.equal(await viewport.getAttribute("data-band"), "overview");
+  assert.equal(await canvas.locator(".flow-lane-button:visible").count(), 11);
+
+  for (const [steps, band] of [[2, "compact"], [2, "standard"], [2, "detail"]]) {
+    for (let index = 0; index < steps; index++) await page.keyboard.press("Equal");
+    assert.equal(await viewport.getAttribute("data-band"), band);
+    assert.deepEqual(await canvas.locator('[data-node="demo:a0"]').evaluate((node) => [node.style.left, node.style.top]), origin);
+    const shapes = await canvas.locator('[data-lane="demo:g0"] .flow-state-mark').evaluateAll((marks) => marks.slice(5, 10).map((mark) => {
+      const css = getComputedStyle(mark);
+      return [css.borderRadius, css.borderTopStyle, css.borderTopWidth, css.transform].join("|");
+    }));
+    assert.equal(new Set(shapes).size, 5, `State shapes are not distinct in ${band}`);
+    assert.equal(await canvas.locator(".flow-node-standard").first().isVisible(), band !== "compact");
+    assert.equal(await canvas.locator(".flow-node-detail").first().isVisible(), band === "detail");
+  }
+  await page.mouse.move(stage.x + stage.width / 2, stage.y + stage.height / 2);
+  if (!(await page.evaluate(() => /Mac/.test(navigator.platform)))) await page.keyboard.down("Control");
+  else await page.keyboard.down("Meta");
+  try {
+    await page.mouse.wheel(0, -120);
+    await page.waitForFunction(() => Number(document.querySelector(".flow-canvas-viewport").dataset.zoom) > 120);
+  } finally {
+    await page.keyboard.up("Control");
+    await page.keyboard.up("Meta");
+  }
+  await viewport.focus();
+  await page.keyboard.press("0");
+  const before = await viewport.getAttribute("data-zoom");
+  const cdp = await page.context().newCDPSession(page);
+  const cx = stage.x + stage.width / 2, cy = stage.y + stage.height / 2;
+  await cdp.send("Input.dispatchTouchEvent", { type: "touchStart", touchPoints: [{ x: cx - 30, y: cy, id: 1 }, { x: cx + 30, y: cy, id: 2 }] });
+  await cdp.send("Input.dispatchTouchEvent", { type: "touchMove", touchPoints: [{ x: cx - 80, y: cy, id: 1 }, { x: cx + 80, y: cy, id: 2 }] });
+  await cdp.send("Input.dispatchTouchEvent", { type: "touchEnd", touchPoints: [] });
+  assert(Number(await viewport.getAttribute("data-zoom")) > Number(before), "Pinch did not zoom");
+  await viewport.focus();
+  await page.keyboard.press("0");
+  assert.equal(await canvas.getByRole("button", { name: "Fit canvas" }).innerText(), "AUTO");
+}
+
 export async function runFlowCanvas({ browser, ticket, report, output }) {
   for (const width of [375, 768, 1024, 1440]) for (const theme of ["light", "dark"]) for (const palette of ["default", "maru"]) for (const textPercent of [100, 200]) {
     const key = `flow-canvas-${width}-${theme}-${palette}-${textPercent}`;
@@ -295,6 +340,8 @@ export async function runFlowCanvas({ browser, ticket, report, output }) {
       const canvas = page.locator(".space-flow-canvas:not([hidden])");
       const viewport = canvas.locator(".flow-canvas-viewport");
       await canvas.locator('[data-node="echo:a49"]').waitFor({ state: "attached" });
+      assert.equal(await page.locator("html").getAttribute("data-palette"), palette === "maru" ? "maru" : null);
+      assert.equal(new URL(page.url()).searchParams.has("palette"), false, "The palette request remains on the document URL");
       await settle(page);
       assert.equal(await canvas.locator("[data-lane]").count(), 11);
       assert.equal(await canvas.locator("[data-node]").count(), 106);
@@ -324,6 +371,13 @@ export async function runFlowCanvas({ browser, ticket, report, output }) {
       if (coarse) assert(snapshot.coarse && snapshot.height >= 44, `Coarse controls: ${JSON.stringify(snapshot)}`);
       await fitsPage(page, key);
       assert.equal(await canvas.getByRole("button", { name: "Fit canvas" }).innerText(), "AUTO");
+      if (width === 1440 && theme === "light" && palette === "default" && textPercent === 100) {
+        await unchangedWrites(page);
+        await checkCanvasInputs(page, canvas, viewport);
+      }
+      const screenshot = `${key}.png`;
+      await page.screenshot({ path: join(output, screenshot) });
+      report.captures.push({ key, screenshot, width, theme, textPercent, view: "space-flow-canvas" });
       if (width === 1440 && textPercent === 100) {
         await viewport.focus();
         await page.keyboard.press("-");
@@ -341,7 +395,11 @@ export async function runFlowCanvas({ browser, ticket, report, output }) {
         const resource = canvas.locator('[data-node="resource:memory"]');
         await resource.focus();
         await page.keyboard.press("Enter");
-        await canvas.locator(".flow-canvas-detail:not([hidden])").waitFor();
+        const detail = canvas.locator(".flow-canvas-detail:not([hidden])");
+        await detail.waitFor();
+        const bounds = await detail.boundingBox(), stage = await canvas.locator(".flow-canvas-stage").boundingBox();
+        assert(bounds && stage && bounds.x >= stage.x && bounds.y >= stage.y &&
+          bounds.x + bounds.width <= stage.x + stage.width && bounds.y + bounds.height <= stage.y + stage.height, "Details leave the canvas");
         await page.keyboard.press("Escape");
         await canvas.locator(".flow-canvas-detail").waitFor({ state: "hidden" });
         assert(await resource.evaluate((node) => document.activeElement === node));
@@ -350,9 +408,6 @@ export async function runFlowCanvas({ browser, ticket, report, output }) {
         await page.reload();
         await page.locator(".space-flow:not([hidden])").waitFor();
       }
-      const screenshot = `${key}.png`;
-      await page.screenshot({ path: join(output, screenshot) });
-      report.captures.push({ key, screenshot, width, theme, textPercent, view: "space-flow-canvas" });
     } catch (error) {
       report.findings.push({ capture: key, kind: "space-flow-canvas", detail: error.message.slice(0, 2000) });
     } finally { await context.close(); }
