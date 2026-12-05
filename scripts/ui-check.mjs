@@ -26,15 +26,16 @@ import { runSpaceTracker } from "./ui-check-space-tracker.mjs";
 import { runStaticCheck } from "./ui-check-static.mjs";
 
 const root = resolve(dirname(fileURLToPath(import.meta.url)), "..");
-const options = { output: resolve("ui-check"), baseline: null, forceOverflow: false, staticOnly: false, shellDefectsOnly: false, railIconsOnly: false, spaceMotionOnly: false, spaceViewsOnly: false, queuesOnly: false, loginOnly: false, visualOnly: false, artRoot: null };
+const options = { output: resolve("ui-check"), baseline: null, forceOverflow: false, staticOnly: false, shellDefectsOnly: false, paletteOnly: false, railIconsOnly: false, spaceMotionOnly: false, spaceViewsOnly: false, queuesOnly: false, loginOnly: false, visualOnly: false, artRoot: null };
 for (let i = 2; i < process.argv.length; i += 1) {
   const arg = process.argv[i];
   if (arg === "--help") {
-    console.log("Usage: node scripts/ui-check.mjs [--output DIR] [--baseline report.json] [--force-overflow] [--shell-defects-only] [--rail-icons-only] [--space-motion-only] [--space-views-only] [--space-tracker-only] [--queues-only] [--static-only] [--login-only] [--visual-only] [--art-root DIR]\n--login-only runs the bearer /login matrix (#65) only.\n--space-tracker-only runs the Space Tracker matrix (#124) only.\n--space-motion-only runs the single Space motion/regression context instead of the full matrix.\nEnvironment: PLAYWRIGHT_MODULE (absolute package path), PLAYWRIGHT_EXECUTABLE_PATH, BUN_BIN");
+    console.log("Usage: node scripts/ui-check.mjs [--output DIR] [--baseline report.json] [--force-overflow] [--shell-defects-only] [--palette-only] [--rail-icons-only] [--space-motion-only] [--space-views-only] [--space-tracker-only] [--queues-only] [--static-only] [--login-only] [--visual-only] [--art-root DIR]\n--login-only runs the bearer /login matrix (#65) only.\n--space-tracker-only runs the Space Tracker matrix (#124) only.\n--space-motion-only runs the single Space motion/regression context instead of the full matrix.\nEnvironment: PLAYWRIGHT_MODULE (absolute package path), PLAYWRIGHT_EXECUTABLE_PATH, BUN_BIN");
     process.exit(0);
   }
   if (arg === "--static-only") options.staticOnly = true;
   else if (arg === "--shell-defects-only") options.shellDefectsOnly = true;
+  else if (arg === "--palette-only") options.paletteOnly = true;
   else if (arg === "--rail-icons-only") options.railIconsOnly = true;
   else if (arg === "--force-overflow") options.forceOverflow = true;
   else if (arg === "--space-motion-only") options.spaceMotionOnly = true;
@@ -48,7 +49,7 @@ for (let i = 2; i < process.argv.length; i += 1) {
   else throw new Error(`Unknown or incomplete argument: ${arg}`);
 }
 
-if ([options.shellDefectsOnly, options.railIconsOnly, options.spaceMotionOnly, options.spaceViewsOnly, options.staticOnly, options.loginOnly, options.visualOnly, options.queuesOnly].filter(Boolean).length > 1) throw new Error("Choose only one focused probe mode");
+if ([options.shellDefectsOnly, options.paletteOnly, options.railIconsOnly, options.spaceMotionOnly, options.spaceViewsOnly, options.staticOnly, options.loginOnly, options.visualOnly, options.queuesOnly].filter(Boolean).length > 1) throw new Error("Choose only one focused probe mode");
 if (options.artRoot && !options.spaceViewsOnly) throw new Error("--art-root requires --space-views-only");
 
 if (options.visualOnly && options.forceOverflow) throw new Error("--force-overflow has no overflow control in --visual-only; remove --force-overflow or choose a probe that checks overflow");
@@ -78,6 +79,11 @@ function fixturePanel(host) {
   const { ui } = host;
   const mount = ui.h("div", { "data-ui-check": "fixture" });
   host.mount.append(mount);
+  mount.dataset.themeBg = host.theme.tokens["--acon-bg"];
+  host.onTheme(({ mode, tokens }) => {
+    mount.dataset.themeEvent = mode;
+    mount.dataset.themeBg = tokens["--acon-bg"];
+  });
   installWorkerProbe(host, mount);
   host.snapshot({ panel: "fixture-read" }).then((result) => { mount.dataset.readOk = String(result.fixtureRead === true); }, () => { mount.dataset.readOk = "false"; });
   let panel = "notes";
@@ -932,6 +938,85 @@ async function runPanelWorker(ticket) {
     else report.workerChecks.push({ host: "local", transferred: "Float32Array", blobBlocked: true });
   } catch (error) { report.findings.push({ capture: "panel-worker", kind: "panel-worker", detail: error.message.slice(0, 500) }); }
   finally { await context.close(); }
+}
+
+async function runPaletteChecks(ticket) {
+  for (const width of report.matrix.widths) for (const theme of report.matrix.themes) for (const textPercent of report.matrix.textPercent) {
+    const scenario = { width, theme, textPercent };
+    const context = await browser.newContext({ viewport: { width, height: 1000 }, colorScheme: theme, reducedMotion: "reduce" });
+    const page = await context.newPage();
+    const key = `${width}-${theme}-${textPercent}-maru`;
+    const clickProbe = width === 1440 && textPercent === 100;
+    const bg = theme === "light" ? "#f5f1e6" : "#181510";
+    const root = page.locator("html");
+    const route = async (hash, ready) => {
+      await page.evaluate((hash) => { location.hash = hash; }, hash);
+      await page.locator(ready).first().waitFor();
+    };
+    const system = () => route("#/local/system", "#view-system:not([hidden]) #system-title");
+    const tool = () => route("#/local/demo/notes", ".panel-mount:not([hidden]) [data-ui-check=fixture]");
+    const requireMaru = () => page.locator('html[data-palette="maru"]').waitFor();
+    try {
+      page.setDefaultTimeout(8000);
+      const url = new URL((await ticket()).url);
+      if (!clickProbe) url.searchParams.set("palette", "maru");
+      await page.goto(url.href);
+      await page.evaluate((percent) => { document.documentElement.style.fontSize = `${percent}%`; }, textPercent);
+      if (clickProbe) {
+        await tool();
+        await system();
+        await page.getByRole("group", { name: "Palette" }).getByRole("button", { name: "Maru" }).click();
+        await requireMaru();
+        await tool();
+        await page.locator(`.panel-mount:not([hidden]) [data-theme-event="${theme}"][data-theme-bg="${bg}"]`).waitFor();
+        await page.reload();
+        await requireMaru();
+        await tool();
+        await page.locator(`.panel-mount:not([hidden]) [data-theme-bg="${bg}"]`).waitFor();
+      }
+      await requireMaru();
+      await system();
+      const contrast = await root.evaluate((el) => {
+        const css = getComputedStyle(el);
+        const luminance = (token) => {
+          const hex = css.getPropertyValue(`--acon-${token}`).trim();
+          const rgb = hex.slice(1).match(/.{2}/g).map((channel) => Number.parseInt(channel, 16) / 255);
+          return rgb.reduce((sum, c, index) => sum + [0.2126, 0.7152, 0.0722][index] *
+            (c <= 0.04045 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4), 0);
+        };
+        const surfaces = ["bg", "surface", "surface-2"];
+        const pairs = [
+          ...["text", "text-2", "line-control", "focus"].flatMap((fg) =>
+            surfaces.map((surface) => [fg, surface, ["line-control", "focus"].includes(fg) ? 3 : 4.5])),
+          ["on-accent", "accent", 4.5], ["accent-text", "accent-soft", 4.5],
+          ...["ok", "warn", "err"].flatMap((fg) => [[fg, `${fg}-soft`, 4.5], [fg, "surface", 4.5]]),
+        ];
+        return pairs.flatMap(([fg, bg, minimum]) => {
+          const [low, high] = [luminance(fg), luminance(bg)].sort((a, b) => a - b);
+          const ratio = (high + 0.05) / (low + 0.05);
+          return ratio >= minimum ? [] : [`${fg} on ${bg}: ${ratio.toFixed(2)} < ${minimum}`];
+        });
+      });
+      const findings = contrast.map((detail) => ({ kind: "maru-contrast", detail }));
+      await capture(page, scenario, "maru-system", findings);
+      await route("#/local/inbox", "#view-inbox:not([hidden]) .row");
+      await capture(page, scenario, "maru-inbox");
+
+      if (clickProbe) {
+        for (const [value, expected] of [["unknown", "maru"], ["default", "default"], ["maru", "maru"]]) {
+          const url = new URL(page.url());
+          url.searchParams.set("palette", value);
+          await page.goto(url.href);
+          await system();
+          const active = await root.getAttribute("data-palette") ?? "default";
+          const saved = await page.evaluate(() => JSON.parse(localStorage.getItem("acon.palette")));
+          if (active !== expected || saved !== expected) throw new Error(`?palette=${value}: got active ${active}, saved ${saved}`);
+        }
+      }
+    } catch (error) {
+      report.findings.push({ capture: key, kind: "maru-palette", detail: error.message.slice(0, 1000) });
+    } finally { await context.close(); }
+  }
 }
 
 async function runRailIcons(ticket) {
@@ -2012,7 +2097,7 @@ try {
   process.env.TMPDIR = env.TMPDIR;
   browser = await chromium.launch({ headless: true, env, ...(process.env.PLAYWRIGHT_EXECUTABLE_PATH ? { executablePath: process.env.PLAYWRIGHT_EXECUTABLE_PATH } : {}) });
   report.browserVersion = browser.version();
-  const focused = options.shellDefectsOnly || options.railIconsOnly || options.staticOnly || options.spaceMotionOnly || options.spaceViewsOnly || options.spaceTrackerOnly || options.loginOnly || options.visualOnly || options.queuesOnly;
+  const focused = options.shellDefectsOnly || options.paletteOnly || options.railIconsOnly || options.staticOnly || options.spaceMotionOnly || options.spaceViewsOnly || options.spaceTrackerOnly || options.loginOnly || options.visualOnly || options.queuesOnly;
   if (!focused) {
     await runPanelWorker(ticket);
     for (const width of report.matrix.widths) for (const theme of report.matrix.themes) for (const textPercent of report.matrix.textPercent) await runScenario(ticket, { width, theme, textPercent });
@@ -2021,6 +2106,7 @@ try {
     for (const theme of report.miniPopout.themes) for (const textPercent of report.miniPopout.textPercent) await runMini(ticket, { width: report.miniPopout.width, theme, textPercent }, "mini-popout", report.miniPopout.height, true);
     await runMini(ticket, { width: 375, theme: "light", textPercent: 100 }, "mini-fallback", 1000, false);
   }
+  if (!focused || options.paletteOnly) await runPaletteChecks(ticket);
   if (!focused || options.railIconsOnly) await runRailIcons(ticket);
   if (!focused || options.shellDefectsOnly) await runShellDefects(ticket);
   if (!focused || options.queuesOnly) await runQueues(ticket);

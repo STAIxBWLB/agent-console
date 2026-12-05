@@ -1001,16 +1001,20 @@ function clientError(tool, where, error) {
 // ---------- theme ----------
 const darkQuery = matchMedia("(prefers-color-scheme: dark)");
 function themeChoice() { return store("acon.theme") ?? "system"; }
+function paletteChoice() { return document.documentElement.dataset.palette === "maru" ? "maru" : "default"; }
 function currentTheme() {
   const choice = themeChoice();
   const mode = choice === "system" ? (darkQuery.matches ? "dark" : "light") : choice;
   const css = getComputedStyle(document.documentElement);
   return { mode, tokens: Object.fromEntries(TOKENS.map((t) => [t, css.getPropertyValue(t).trim()])) };
 }
-function applyTheme(choice = themeChoice()) {
+function applyTheme(choice = themeChoice(), palette = paletteChoice()) {
   if (choice === "system") delete document.documentElement.dataset.theme;
   else document.documentElement.dataset.theme = choice;
+  if (palette === "maru") document.documentElement.dataset.palette = palette;
+  else delete document.documentElement.dataset.palette;
   store("acon.theme", choice);
+  store("acon.palette", palette);
   if (pip) syncPipTheme();
   const theme = currentTheme();
   for (const p of state.panels.values()) for (const cb of p.themeListeners) safe(p.tool, "onTheme", () => cb(theme));
@@ -2298,9 +2302,11 @@ function renderMini(force = false) {
   if (fkey) miniView.querySelector(`[data-fid="${CSS.escape(fkey)}"]`)?.focus({ preventScroll: true });
 }
 function syncPipTheme() {
-  const theme = document.documentElement.dataset.theme;
-  if (theme) pip.document.documentElement.dataset.theme = theme;
-  else delete pip.document.documentElement.dataset.theme;
+  for (const key of ["theme", "palette"]) {
+    const value = document.documentElement.dataset[key];
+    if (value) pip.document.documentElement.dataset[key] = value;
+    else delete pip.document.documentElement.dataset[key];
+  }
 }
 // Document Picture-in-Picture keeps Mini above other windows (Chromium); elsewhere a small popup.
 async function popOutMini() {
@@ -2519,7 +2525,7 @@ function pushCard() {
 }
 
 function renderSystem(force = false) {
-  const sig = JSON.stringify([state.node, state.tools, state.snapshotCache, state.serverErrors, state.clientErrors, themeChoice(), state.offline, state.pets, petChoice()?.id ?? "off", pushState.status, pushState.message, pushState.busy, staticTransport?.nodes.map((n) => [n.id, n.status, n.detail, n.data?.snapshotCache])]);
+  const sig = JSON.stringify([state.node, state.tools, state.snapshotCache, state.serverErrors, state.clientErrors, themeChoice(), paletteChoice(), state.offline, state.pets, petChoice()?.id ?? "off", pushState.status, pushState.message, pushState.busy, staticTransport?.nodes.map((n) => [n.id, n.status, n.detail, n.data?.snapshotCache])]);
   if (!force && sig === systemSig && $("view-system").childElementCount) return;
   systemSig = sig;
   // Keep keyboard focus on the same control across re-renders.
@@ -2539,6 +2545,9 @@ function renderSystem(force = false) {
       h("section", { class: "card" }, h("h2", { text: "Node" }), dl),
       h("section", { class: "card" }, h("h2", { text: "Appearance" }),
         h("div", { class: "segmented", role: "group", "aria-label": "Theme" }, [["system", "System"], ["light", "Light"], ["dark", "Dark"]].map(([v, l]) => h("button", { type: "button", "data-fid": `theme-${v}`, "aria-pressed": String(choice === v), onclick: () => applyTheme(v), text: l }))),
+        h("h3", { class: "card-sub", id: "palette-choice", text: "Palette" }),
+        h("div", { class: "segmented", role: "group", "aria-labelledby": "palette-choice" }, [["default", "Default"], ["maru", "Maru"]].map(([v, l]) =>
+          h("button", { type: "button", "data-fid": `palette-${v}`, "aria-pressed": String(paletteChoice() === v), onclick: () => applyTheme(choice, v), text: l }))),
         h("h3", { class: "card-sub", id: "pet-choice", text: "Pet" }),
         state.pets.length
           ? h("div", { class: "segmented", role: "group", "aria-labelledby": "pet-choice" }, [["off", "Off"], ...state.pets.map((p) => [p.id, p.name])].map(([v, l]) => h("button", { type: "button", "data-fid": `pet-${v}`, "aria-pressed": String((petChoice()?.id ?? "off") === v), onclick: () => { store("acon.pet", v); renderPet(); renderMini(true); renderSystem(); }, text: l })))
@@ -2704,7 +2713,9 @@ function resumeVisiblePolling() {
 document.addEventListener("visibilitychange", resumeVisiblePolling);
 
 async function boot() {
-  applyTheme();
+  const requested = new URLSearchParams(location.search).get("palette");
+  const palette = requested === "maru" || requested === "default" ? requested : store("acon.palette") === "maru" ? "maru" : "default";
+  applyTheme(themeChoice(), palette);
   if (document.documentElement.dataset.static === "true") {
     try {
       const response = await fetch("/config.json", { cache: "no-store", credentials: "omit" });
