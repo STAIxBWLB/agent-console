@@ -30,10 +30,11 @@ async function installDoneFixture(page) {
         link: { panel: "notes", params: { id: "n1" } },
       });
       zone.count = 20; // The producer total deliberately exceeds the seven supplied cards.
-      body.scene.groups.push({ id: "maintenance", title: "Maintenance" });
+      body.scene.groups.push({ id: "maintenance", title: "Maintenance" }, { id: "archived", title: "Archived" });
       body.scene.zones.push(
         { id: "maintenance-work", title: "Work", kind: "work", group: "maintenance", count: 0 },
         { id: "maintenance-done", title: "Done", kind: "done", group: "maintenance", count: 3 },
+        { id: "archived-done", title: "Done", kind: "done", group: "archived", count: 12 },
       );
       body.scene.cards.push({
         id: "maintenance-card", title: "Finished maintenance", zone: "maintenance-done", group: "maintenance", owner: "local",
@@ -104,7 +105,10 @@ async function checkIdleGroup(page) {
   const group = page.locator('[data-board-group="demo:maintenance"]');
   const summary = group.locator("summary").first();
   assert.equal(await group.locator(".space-board-columns:visible").count(), 0, "Done-only group shows full columns by default");
-  assert.match(await summary.innerText(), /Maintenance.*Done \(3\).*1 shown/s);
+  const heading = summary.locator(":scope > h2");
+  assert.match(await heading.innerText(), /^Maintenance\s*Done \(3\) · 1 shown$/);
+  const archived = page.locator('[data-board-group="demo:archived"] > details:not([open]) > summary > h2');
+  assert.match(await archived.innerText(), /^Archived\s*Done \(12\)$/);
   assert(await summary.getAttribute("data-board-focus"), "Group summary has no stable focus key");
   await summary.focus();
   await page.keyboard.press("Enter");
@@ -155,6 +159,12 @@ export async function runSpaceBoard({ browser, ticket, report, output }) {
       await fitsPage(page, "Board");
       const done = await checkDone(page);
       await checkIdleGroup(page);
+      if ([375, 1440].includes(width) && textPercent === 100) {
+        const key = `board-collapsed-${width}-${theme}`;
+        const screenshot = `${key}.png`;
+        await page.locator('[data-board-group-details="demo:archived"] > summary').screenshot({ path: join(output, screenshot) });
+        report.captures.push({ key, screenshot, width, theme, textPercent, view: "board-collapsed" });
+      }
       const scrollers = await page.locator(".space-board-columns").evaluateAll((nodes) => nodes.map((node) => ({
         width: node.clientWidth, content: node.scrollWidth, overflow: getComputedStyle(node).overflowX,
       })));

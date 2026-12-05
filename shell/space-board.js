@@ -96,9 +96,10 @@ export function createSpaceBoard(root, host) {
         const done = item.columns.filter((zone) => columnKind(zone) === "done");
         const shown = done.reduce((sum, zone) => sum + zone.cards.length, 0);
         const total = done.some((zone) => zone.count === undefined) ? "total not reported" : done.reduce((sum, zone) => sum + zone.count, 0);
-        const count = `Done (${total})${total === shown ? "" : ` · ${shown} shown`}`;
+        const count = `Done (${total})${shown > 0 && shown !== total ? ` · ${shown} shown` : ""}`;
         const details = h("details", { class: "space-board-group-summary", "data-board-group-details": item.id, open: expandedGroups.get(item.id) },
-          h("summary", { "data-board-focus": `group:${item.id}` }, h("strong", { text: item.title }), h("span", { class: "sub", text: count })),
+          h("summary", { "data-board-focus": `group:${item.id}` },
+            h("h2", {}, item.title, h("span", { class: "sub", text: count }))),
           content);
         section.append(details);
       }
