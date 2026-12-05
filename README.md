@@ -75,7 +75,7 @@ The pose follows the inbox only, never a timer:
 | review (8) | a review or candidate is waiting |
 | idle (0) | nothing; a still frame |
 
-Clicking the pet opens the oldest item that needs you. System > Appearance picks the pet or turns it off, per browser.
+Clicking the pet opens the oldest item that needs you. System > Appearance picks the pet or turns it off, per browser. Palette chooses Default or Maru independently of Theme. The console saves the choice as `acon.palette`. An embedding host can set and save it with `?palette=maru` or `?palette=default` on the document URL before the hash. Other values leave the saved choice in effect.
 
 Mini (`#/local/mini`) is the compact view: the pet, the count and the five oldest items that need you. An item's primary answer runs in place when it is one step (not destructive and no reason); anything else uses Open, which shows the item in the console. The pop-out button (top bar, or Pop out in Mini) opens Mini in an always-on-top Picture-in-Picture window in Chromium browsers, and in a small popup window elsewhere. The console keeps polling while the Picture-in-Picture window is open, even when its tab is hidden.
 
@@ -478,6 +478,8 @@ The only CSP addition for visuals is the console's `frame-src 'self'`, shared wi
 Shared conformance data is exported as `VISUAL_CASES` (and type `VisualCase`) from `@staix/agent-console/visual-cases`. The list, payloads and verdicts are recursively frozen and have no runtime imports or DOM globals. Each entry is `{id, payload, expected: {valid: true} | {valid: false, field}}`; field paths use the same notation as `tableColumnProblems`, such as `columns[0].key`. Consumers run each payload through their validator and compare the verdict and failing field. An invalid contract case may still render: acon cuts oversized lists, falls back to source text for Mermaid, and throws for invalid asset ids or an unknown kind. Asset ids allow up to 512 UTF-16 code units. Its renderer tests exercise every shared case. The Mermaid bound counts UTF-16 code units (`source.length`), not encoded bytes; captions have no acon length bound (long-caption cases are valid). Extra consumer text or total-size ceilings remain consumer policy.
 
 ### Public styling contract
+
+The Maru palette supplies paper, ink and seal colors through the existing `--acon-*` color tokens in both light and dark modes. Panels read active values from `host.theme.tokens`. Palette changes notify `host.onTheme` listeners even when the mode stays the same.
 
 Panels may use these classes. Modifiers apply only with their base class:
 
