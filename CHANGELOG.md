@@ -2,6 +2,8 @@
 
 ## [Unreleased]
 
+- Use the pinned repo-tools documentation checker and validate issue-closing references on pull requests (#165).
+
 ### Changed
 
 - Use a neutral outline for inactive Inbox danger actions, group the Space section switch, and style the project picker. Collapse idle Board groups and show Snapshot cache diagnostics in a collapsed table (#161 T2).
