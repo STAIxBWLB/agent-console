@@ -5,7 +5,7 @@
     "": {
       "name": "@staix/agent-console",
       "dependencies": {
-        "@staix/cli-output": "0.1.5",
+        "@staix/cli-output": "0.1.6",
       },
       "devDependencies": {
         "@mermaid-js/tiny": "12.2.0",
@@ -23,7 +23,7 @@
   "packages": {
     "@mermaid-js/tiny": ["@mermaid-js/tiny@12.2.0", "", {}, "sha512-9bEE+R974NTh1YJlfc6ztgwhy6+9sE+wAFiFrqvSdtlJHdxGfLytQmHYHNpFKmj94+Z+uMicYrQeGXnTTjILAQ=="],
 
-    "@staix/cli-output": ["@staix/cli-output@0.1.5", "", {}, "sha512-RaOZI1X3YAa1tQ8MBO5MANJ58vSqQhtoHlExSm9eyW+2IZuNFEPekaynwsr2l6nOq9MzqDwA7EtCiYbF9p8wYg=="],
+    "@staix/cli-output": ["@staix/cli-output@0.1.6", "", {}, "sha512-K6A1plpFQIeZigtCTevbOJwWYJpn4UjP6XhDFqbrXwK3DMejZA3s5skxLDzorkqDv5t45KpbwkLoznK8HiKuUA=="],
 
     "@staix/repo-tools": ["@staix/repo-tools@0.1.0", "", { "bin": { "check-docs": "bin/check-docs.mjs", "check-closing-refs": "bin/check-closing-refs.mjs" } }, "sha512-lsDj7DR+U0vxMR/4YwyfNVyHz+o8xUtEjizaYnJUFoUJRd5oVgudSCtKQALP+MfNNO4rM6eXgsAhrE8KY5gJNQ=="],
 

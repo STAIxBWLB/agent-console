@@ -4,6 +4,8 @@
 
 ### Changed
 
+- Pin `@staix/cli-output` to 0.1.6. TypeScript output is unchanged; the shared width and wrap fixtures gain the 0.1.6 cases.
+
 - Use the pinned repo-tools documentation checker and validate issue-closing references on pull requests (#165).
 
 - Use a neutral outline for inactive Inbox danger actions, group the Space section switch, and style the project picker. Collapse idle Board groups and show Snapshot cache diagnostics in a collapsed table (#161 T2).
