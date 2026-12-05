@@ -1012,7 +1012,13 @@ async function runPaletteChecks(ticket) {
           const active = await root.getAttribute("data-palette") ?? "default";
           const saved = await page.evaluate(() => JSON.parse(localStorage.getItem("acon.palette")));
           if (active !== expected || saved !== expected) throw new Error(`?palette=${value}: got active ${active}, saved ${saved}`);
+          if (new URL(page.url()).searchParams.has("palette")) throw new Error(`?palette=${value}: the palette parameter stays in the URL after boot`);
         }
+        await page.locator('[data-fid="palette-default"]').click();
+        await page.reload();
+        await system();
+        const reloaded = await root.getAttribute("data-palette") ?? "default";
+        if (reloaded !== "default") throw new Error(`after ?palette=maru, choosing Default and reloading gave ${reloaded}`);
       }
     } catch (error) {
       report.findings.push({ capture: key, kind: "maru-palette", detail: error.message.slice(0, 1000) });
