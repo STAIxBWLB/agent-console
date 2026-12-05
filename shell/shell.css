@@ -978,11 +978,11 @@ main:has(> #view-space[data-flow-view="canvas"]:not([hidden])) { display: flex; 
 .flow-canvas-node[data-dim="true"] { border-color: var(--acon-line); color: var(--acon-text-2); background: var(--acon-surface-2); }
 .flow-canvas-node[data-selected="true"] { outline: 3px solid var(--acon-focus); }
 .flow-canvas-node:focus-visible, .flow-lane-button:focus-visible { outline-offset: -3px; }
-.flow-canvas-node-head { display: flex; align-items: center; gap: 3px; }
+.flow-canvas-node-head { display: flex; flex-wrap: wrap; align-items: center; gap: 3px; }
 .flow-node-avatar { display: grid; flex: none; place-items: center; width: 24px; height: 24px; border-radius: 50%; background: var(--shell-sprite-backing); }
 .flow-node-avatar .pet-sprite { --cell-w: 22px; --cell-h: 24px; }
 .flow-node-avatar .space-token { background: var(--acon-surface); color: var(--acon-text); }
-.flow-node-name { min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.flow-node-name { flex: 1 1 8ch; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .flow-state-mark { flex: none; display: inline-block; width: 12px; height: 12px; border: 2px solid currentColor; }
 .flow-state-mark[data-state="working"] { border-radius: 50%; background: var(--acon-accent); }
 .flow-state-mark[data-state="waiting"] { transform: rotate(45deg) scale(.76); border-style: dashed; }

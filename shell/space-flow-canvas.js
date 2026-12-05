@@ -231,8 +231,8 @@ export function createSpaceFlowCanvas(root, host) {
     else pan(-event.deltaX, -event.deltaY);
   }, { passive: false });
   viewport.addEventListener("pointerdown", (event) => {
-    if (event.button !== 0 || (event.pointerType !== "touch" && event.target.closest("button,[data-flow-edge]"))) return;
     if (!pointers.size) dragged = false;
+    if (event.button !== 0 || (event.pointerType !== "touch" && event.target.closest("button,[data-flow-edge]"))) return;
     pointers.set(event.pointerId, pointerPosition(event));
     if (pointers.size > 1 || event.pointerType !== "touch") viewport.setPointerCapture(event.pointerId);
   });
