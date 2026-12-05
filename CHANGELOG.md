@@ -2,6 +2,8 @@
 
 ## [Unreleased]
 
+## [0.4.1] - 2026-12-05
+
 ### Changed
 
 - Pin `@staix/cli-output` to 0.1.6. TypeScript output is unchanged; the shared width and wrap fixtures gain the 0.1.6 cases.
@@ -12,13 +14,15 @@
 
 ### Fixed
 
+- Consume the palette URL parameter once so later System selections survive reload (#173).
+
 - Expose headings in collapsed Board groups and Snapshot cache, omit zero shown counts from collapsed Board summaries, and point failing CI and release checks to the next step (#167).
 
 - Keep the phone header on one row when controls fit, wrap it when needed, and keep three-digit Inbox badges on one line. Show a waiting state before the first Space scene, clean up card and cache labels, preserve segmented dividers when options wrap, improve dark-theme pet sprite contrast, and use the shell spacing scale in Queues (#161 T1).
 
 ### Added
 
-- Add an all-project Space Flow canvas with fit and zoom, readable agent states, animated connections and retained activity. The original Flow List remains available (#169 T2).
+- Add an all-project Space Flow canvas with Fit and zoom, readable agent states, bundled Overview connections, animated activity and a retained event list. The original Flow List remains available (#169 T2).
 
 - Add the Maru palette in System and via the document query parameter `?palette=maru`. Palette changes update the existing color tokens and notify panel theme listeners (#169 T1).
 
