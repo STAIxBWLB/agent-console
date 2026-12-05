@@ -402,7 +402,7 @@ export function createSpaceFlowCanvas(root, host) {
       const hit = svg(document, "path", { d: position.path, class: "flow-edge-hit" });
       const count = svg(document, "text", { x: position.x, y: position.y, class: "flow-edge-label" });
       count.textContent = edge.kind === "message" ? String(edge.count) : edge.kind;
-      const el = svg(document, "g", { "data-flow-edge": edge.id, "data-kind": edge.kind, "data-active": String(Boolean(edge.active)),
+      const el = svg(document, "g", { "data-flow-edge": edge.id, "data-kind": edge.kind, "data-active": String(Boolean(edge.active)), "data-flow-focus": `edge:${edge.id}`,
         role: "button", tabindex: viewport.dataset.band === "overview" || coarse.matches ? "-1" : "0", "aria-label": title });
       el.append(path, hit, count);
       el.addEventListener("click", () => select(edge.id, el));
