@@ -18,6 +18,8 @@
 
 ### Added
 
+- Add an all-project Space Flow canvas with fit and zoom, readable agent states, animated connections and retained activity. The original Flow List remains available (#169 T2).
+
 - Add the Maru palette in System and via the document query parameter `?palette=maru`. Palette changes update the existing color tokens and notify panel theme listeners (#169 T1).
 
 - Give the shell rail distinct Tabler icons for Space, Queues, Audit, Decisions, Research and Agent Review. The six manifest icon names are additive in API 1, and recognized manifest icons still take precedence. The total size of `shell/vendor/` increases by 1,858 bytes (including the icon manifest).

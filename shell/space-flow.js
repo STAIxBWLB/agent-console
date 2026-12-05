@@ -3,13 +3,18 @@ import { focusSpaceControl } from "./space-team.js";
 const RETENTION = 30 * 60000;
 const WINDOW = 15 * 60000;
 const LIMIT = 200;
+export const FLOW_RESOURCES = { memory: "Memory", hub: "Hub", files: "Files", shell: "Shell", network: "Network", model: "Model", agents: "Agents" };
+export function flowActivity(actor) {
+  const value = actor.marks?.find((mark) => mark.kind === "activity")?.text;
+  return Object.hasOwn(FLOW_RESOURCES, value) ? value : undefined;
+}
 const relationKinds = new Set(["overlap", "conflict", "cohort"]);
 export const FLOW_HISTORY = "History starts when this page opens. Up to 200 events from the last 30 minutes; message counts cover 15 minutes.";
 
 /** Observe only public link fields. No payload/body access, requests or persisted history. */
 export function createActivityBuffer({ now = Date.now } = {}) {
   let history = [], sequence = 0;
-  let currentMessages = new Set(), relationships = new Map();
+  let currentMessages = new Set(), relationships = new Map(), activeActions = new Map();
   // Retained message identities plus the current snapshot prevent unchanged polls
   // from reintroducing an event, even when a burst exceeds the history cap.
   function observe(model) {
@@ -39,6 +44,22 @@ export function createActivityBuffer({ now = Date.now } = {}) {
         fromName: sender?.name ?? from, toName: recipient?.name ?? to,
         fromGroup: sender?.group, toGroup: recipient?.group, observedAt: at });
     }
+    const actions = new Map();
+    for (const actor of model.actors) {
+      const activity = flowActivity(actor);
+      if (!activity || actor.stale) continue;
+      actions.set(actor.id, { activity, name: actor.name, group: actor.group });
+    }
+    for (const id of new Set([...activeActions.keys(), ...actions.keys()])) {
+      const before = activeActions.get(id), after = actions.get(id);
+      if (before?.activity === after?.activity) continue;
+      for (const action of [before, after]) {
+        if (!action) continue;
+        history.unshift({ id: ++sequence, kind: "action", from: id, to: `resource:${action.activity}`,
+          fromName: action.name, toName: FLOW_RESOURCES[action.activity], fromGroup: action.group, observedAt: at });
+      }
+    }
+    activeActions = actions;
     history = history.slice(0, LIMIT);
     currentMessages = messages; relationships = relations;
   }
@@ -48,7 +69,7 @@ export function createActivityBuffer({ now = Date.now } = {}) {
     return history.map((event) => ({ ...event }));
   }
   function interactions(actor) {
-    const recent = events().filter((event) => event.from === actor || event.to === actor);
+    const recent = events().filter((event) => event.kind !== "action" && (event.from === actor || event.to === actor));
     const peers = new Map();
     for (const event of recent) {
       if (event.kind !== "message") continue;
@@ -98,7 +119,7 @@ export function createSpaceFlow(root, host) {
   function update(model, group = "", state = "") {
     latest = { model, group, state };
     if (!visible || destroyed) return;
-    const at = displayAt, events = host.activity.events();
+    const at = displayAt, events = host.activity.events().filter((event) => event.kind !== "action");
     const actorIds = new Set(model.actors.map((actor) => actor.id));
     const recent = events.filter((event) => actorIds.has(event.from) || actorIds.has(event.to));
     const edges = flowEdges(model, events, at);
