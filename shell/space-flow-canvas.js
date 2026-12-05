@@ -3,7 +3,7 @@ import { FLOW_RESOURCES, flowActivity, flowEdges, flowRelativeTime, FLOW_HISTORY
 const STATES = ["working", "waiting", "blocked", "idle", "away"];
 const KINDS = ["queue", "work", "review", "done"];
 const CELL = { width: 140, height: 88, gap: 8, columns: 3 };
-const HEADER = 46, GAP = 12;
+const HEADER = 58, GAP = 12;
 const WIDTH = CELL.columns * (CELL.width + CELL.gap) + CELL.gap;
 const STEPS = [0.25, 0.375, 0.5, 0.65, 0.8, 1, 1.2, 1.5, 2];
 const clamp = (value, low, high) => Math.min(high, Math.max(low, value));
@@ -16,7 +16,7 @@ export function flowBand(zoom, coarse = false) {
   return zoom < 1.2 ? "standard" : "detail";
 }
 
-export function flowCanvasLayout(model, events, { group = "", previous = [], now = Date.now() } = {}) {
+export function flowCanvasLayout(model, events, { group = "", previous = [], available, columns, now = Date.now() } = {}) {
   const members = new Map(model.groups.filter((g) => !group || g.id === group).map((g) => [g.id, { ...g, nodes: [] }]));
   const actors = model.actors.filter((actor) => !group || (actor.group ?? "") === group);
   for (const actor of actors) {
@@ -49,6 +49,19 @@ export function flowCanvasLayout(model, events, { group = "", previous = [], now
     ...lane, index, width: WIDTH,
     height: Math.max(176, HEADER + Math.ceil(lane.nodes.length / CELL.columns) * (CELL.height + CELL.gap) + CELL.gap),
   }));
+  if (!columns) {
+    columns = Math.min(3, Math.max(1, proposals.length));
+    let best = 0;
+    if (available?.width && available.height) for (let count = 1; count <= proposals.length; count++) {
+      const heights = Array(count).fill(0);
+      for (const lane of proposals) {
+        const col = heights.indexOf(Math.min(...heights));
+        heights[col] += lane.height + GAP;
+      }
+      const scale = Math.min(available.width / (count * (WIDTH + GAP) - GAP), available.height / (Math.max(...heights) - GAP));
+      if (scale > best) { best = scale; columns = count; }
+    }
+  }
   const occupied = proposals.flatMap((lane) => {
     const prior = old.get(lane.id);
     return prior && lane.height <= prior.height ? [{ ...prior }] : [];
@@ -65,7 +78,7 @@ export function flowCanvasLayout(model, events, { group = "", previous = [], now
         y + height + GAP <= box.y || box.y + box.height + GAP <= y);
       if (!prior || !fits(x, y)) {
         for (const top of candidates) {
-          const col = [0, 1, 2].find((index) => fits(index * (WIDTH + GAP), top));
+          const col = Array.from({ length: columns }, (_, index) => index).find((index) => fits(index * (WIDTH + GAP), top));
           if (col !== undefined) { x = col * (WIDTH + GAP); y = top; break; }
         }
       }
@@ -99,7 +112,7 @@ export function flowCanvasLayout(model, events, { group = "", previous = [], now
   }
   const edges = [...flowEdges(model, [...events, ...extra], now), ...actions.values()].filter((edge) => nodes.has(edge.from) && nodes.has(edge.to))
     .map((edge) => ({ ...edge, id: edgeKey(edge) }));
-  return { lanes, nodes, edges, width: Math.max(1, ...lanes.map((lane) => lane.x + lane.width)),
+  return { lanes, nodes, edges, columns, width: Math.max(1, ...lanes.map((lane) => lane.x + lane.width)),
     height: Math.max(1, ...lanes.map((lane) => lane.y + lane.height)) };
 }
 
@@ -124,6 +137,41 @@ function edgePath(edge, nodes) {
   return { path: `M ${start.join(" ")} L ${end.join(" ")}`, x, y };
 }
 
+export function flowLaneBundles(layout) {
+  const laneByNode = new Map(layout.lanes.flatMap((lane) => lane.nodes.map((node) => [node.id, lane])));
+  const bundles = new Map();
+  for (const edge of layout.edges) {
+    const a = laneByNode.get(edge.from), b = laneByNode.get(edge.to);
+    const [from, to] = a.index <= b.index ? [a, b] : [b, a];
+    const kind = relation(edge.kind) ? "relation" : edge.kind;
+    const id = JSON.stringify(["bundle", kind, from.id, to.id]);
+    const bundle = bundles.get(id) ?? { id, kind, from, to, members: [], count: 0, active: false };
+    bundle.members.push(edge);
+    bundle.count += edge.count ?? 1;
+    bundle.active ||= Boolean(edge.active);
+    bundles.set(id, bundle);
+  }
+  return [...bundles.values()];
+}
+
+function bundlePosition({ from, to, kind }, height) {
+  const offset = { message: 3, relation: 6, action: 9 }[kind];
+  const ay = from.y + Math.min(80, from.height / 2), by = to.y + Math.min(80, to.height / 2);
+  if (from.id === to.id) {
+    const x = from.x - offset, y = ay - 25;
+    return { path: `M ${x} ${y} L ${x} ${y + 50}`, reverse: `M ${x} ${y + 50} L ${x} ${y}`, x, y: ay };
+  }
+  // Vertical gutters run between columns. Cross columns only outside every lane.
+  const ax = from.x - offset, bx = to.x - offset;
+  if (ax === bx) return { path: `M ${ax} ${ay} L ${bx} ${by}`, reverse: `M ${bx} ${by} L ${ax} ${ay}`, x: ax, y: (ay + by) / 2 };
+  const y = ay + by < height ? -offset : height + offset;
+  return {
+    path: `M ${ax} ${ay} V ${y} H ${bx} V ${by}`,
+    reverse: `M ${bx} ${by} V ${y} H ${ax} V ${ay}`,
+    x: (ax + bx) / 2, y,
+  };
+}
+
 function readPreference(key, fallback) {
   try { return localStorage.getItem(key) ?? fallback; } catch { return fallback; }
 }
@@ -139,7 +187,8 @@ export function createSpaceFlowCanvas(root, host) {
   let newest = 0, read = 0, newUntil = 0, selectedEvent;
   const freshMessages = new Set();
   let eventRows = [], pointers = new Map(), dragged = false;
-  let cards = new Map(), paths = new Map();
+  let cards = new Map(), paths = new Map(), bundles = new Map(), bundleByEdge = new Map();
+  let layoutSize = "", laneKeys = "";
 
   const art = svg(document, "svg", { class: "flow-canvas-lines", role: "group", "aria-label": "Connections" });
   const defs = svg(document, "defs", {});
@@ -147,10 +196,12 @@ export function createSpaceFlowCanvas(root, host) {
   arrow.append(svg(document, "path", { d: "M 0 0 L 10 5 L 0 10 Z", class: "flow-canvas-arrow" }));
   defs.append(arrow);
   const lines = svg(document, "g", {});
+  const bundleLayer = svg(document, "g", { class: "flow-canvas-bundles" });
   const pulses = svg(document, "g", {});
-  art.append(defs, lines, pulses);
+  lines.setAttribute("class", "flow-canvas-individual");
+  art.append(defs, lines, bundleLayer, pulses);
   const lanes = h("div", { class: "flow-canvas-lanes" });
-  const content = h("div", { class: "flow-canvas-world" }, art, lanes);
+  const content = h("div", { class: "flow-canvas-world" }, lanes, art);
   const viewport = h("div", { class: "flow-canvas-viewport", tabindex: "0", role: "region", "aria-label": "Flow canvas. Arrow keys pan, plus and minus zoom, zero fits." }, content);
   const indicator = h("button", { class: "btn", type: "button", "aria-label": "Fit canvas", onclick: () => fit() });
   const controls = h("div", { class: "flow-canvas-zoom", role: "group", "aria-label": "Canvas zoom" },
@@ -169,7 +220,7 @@ export function createSpaceFlowCanvas(root, host) {
     lastDock = dock.open;
     try { localStorage.setItem("acon.space.flowActivity", dock.open ? "open" : "closed"); } catch { /* optional preference */ }
     if (dock.open) { read = newest; renderActivity(); }
-    if (auto) fit();
+    if (auto) relayout();
   });
   root.replaceChildren(stage, dock);
 
@@ -182,6 +233,7 @@ export function createSpaceFlowCanvas(root, host) {
   function camera() {
     const band = flowBand(zoom, coarse.matches);
     viewport.dataset.band = band;
+    content.style.setProperty("--flow-scale", String(zoom));
     for (const { el } of paths.values()) el.setAttribute("tabindex", band === "overview" || coarse.matches ? "-1" : "0");
     viewport.dataset.zoom = String(Math.round(zoom * 100));
     indicator.textContent = auto ? "AUTO" : `${Math.round(zoom * 100)}%`;
@@ -289,14 +341,20 @@ export function createSpaceFlowCanvas(root, host) {
   function selectionStyle() {
     if (!layout) return;
     const edge = layout.edges.find((item) => item.id === selected) ?? selectedEvent;
-    const direct = new Set(edge ? [edge.from, edge.to] : selected ? [selected] : []);
-    if (selected && !edge) for (const item of layout.edges) {
+    const bundle = bundles.get(selected)?.bundle;
+    const direct = new Set(bundle ? bundle.members.flatMap((item) => [item.from, item.to]) : edge ? [edge.from, edge.to] : selected ? [selected] : []);
+    if (selected && !edge && !bundle) for (const item of layout.edges) {
       if (item.from === selected) direct.add(item.to);
       if (item.to === selected) direct.add(item.from);
     }
     for (const [id, card] of cards) {
       card.dataset.selected = String(id === selected);
       card.dataset.dim = String(Boolean((selected && !direct.has(id)) || (state && layout.nodes.get(id)?.state && layout.nodes.get(id).state !== state)));
+    }
+    for (const [id, item] of bundles) {
+      const on = selected === id || bundleByEdge.get(selected) === item;
+      item.el.dataset.dim = String(Boolean(selected && !on && !item.bundle.members.some((edge) => edge.from === selected || edge.to === selected)));
+      item.el.dataset.selected = String(on);
     }
     for (const [id, item] of paths) {
       const connected = item.edge.from === selected || item.edge.to === selected;
@@ -325,9 +383,11 @@ export function createSpaceFlowCanvas(root, host) {
   function renderDetails() {
     const node = layout.nodes.get(selected);
     const edge = layout.edges.find((item) => item.id === selected) ?? selectedEvent;
-    if (!node?.resource && !edge) return;
-    const relevant = edge ? [edge] : layout.edges.filter((item) => item.to === selected || item.from === selected);
-    const events = eventRows.filter((event) => edge ? selected === edgeKey(event) : event.from === selected || event.to === selected).slice(0, 10);
+    const bundle = bundles.get(selected)?.bundle;
+    if (!node?.resource && !edge && !bundle) return;
+    const relevant = bundle?.members ?? (edge ? [edge] : layout.edges.filter((item) => item.to === selected || item.from === selected));
+    const memberIds = new Set(relevant.map((item) => item.id ?? edgeKey(item)));
+    const events = eventRows.filter((event) => memberIds.has(edgeKey(event))).slice(0, 10);
     const counts = new Map();
     for (const item of relevant) {
       for (const id of [item.from, item.to]) {
@@ -336,7 +396,7 @@ export function createSpaceFlowCanvas(root, host) {
       }
     }
     details.replaceChildren(h("button", { class: "btn", type: "button", text: "Close", onclick: () => clear(true) }),
-      h("h2", { text: node?.name ?? `${layout.nodes.get(edge.from)?.name ?? edge.fromName} → ${layout.nodes.get(edge.to)?.name ?? edge.toName}` }),
+      h("h2", { text: bundle ? `${bundle.from.title} · ${bundle.to.title}` : node?.name ?? `${layout.nodes.get(edge.from)?.name ?? edge.fromName} → ${layout.nodes.get(edge.to)?.name ?? edge.toName}` }),
       h("ul", {}, [...counts].map(([name, count]) => h("li", { text: `${name} · ${count}` }))),
       h("ol", { class: "space-flow-events" }, events.map((event) => h("li", { text: eventText(event) }))));
     details.hidden = false;
@@ -381,18 +441,25 @@ export function createSpaceFlowCanvas(root, host) {
   }
   function paint() {
     const focus = document.activeElement?.getAttribute("data-flow-focus");
-    cards = new Map(); paths = new Map();
+    cards = new Map(); paths = new Map(); bundles = new Map(); bundleByEdge = new Map();
     const tasks = new Map(model.cards.map((card) => [card.id, card.title]));
     const label = (state, number) => h("span", { "aria-label": `${state} ${number}` },
       h("span", { class: "flow-state-mark", "data-state": state, "aria-hidden": "true" }), String(number));
     lanes.replaceChildren(...layout.lanes.map((lane) => {
       const title = `${String(lane.index + 1).padStart(2, "0")} / ${lane.title}`;
+      const work = KINDS.filter((kind) => lane.counts[kind] !== undefined);
       const tally = h("div", { class: "flow-lane-tally" }, STATES.map((state) => label(state, lane.states[state])),
-        KINDS.filter((kind) => lane.counts[kind] !== undefined).map((kind) => h("span", { text: `${kind} ${lane.counts[kind]}` })));
-      const button = h("button", { class: "flow-lane-button", type: "button", "aria-label": `Zoom to ${lane.title}`,
+        work.map((kind) => h("span", { text: `${kind} ${lane.counts[kind]}` })));
+      const overview = h("header", { class: "flow-lane-overview", "aria-hidden": "true" },
+        h("h2", { text: title, title }),
+        h("div", { class: "flow-overview-counts" }, STATES.map((state) => label(state, lane.states[state]))),
+        h("div", { class: "flow-overview-counts" }, work.map((kind) =>
+          h("span", { title: kind, text: `${kind[0].toUpperCase()}${lane.counts[kind]}` }))));
+      const counts = [...STATES.map((state) => `${state} ${lane.states[state]}`), ...work.map((kind) => `${kind} ${lane.counts[kind]}`)];
+      const button = h("button", { class: "flow-lane-button", type: "button", "aria-label": `Zoom to ${lane.title}. ${counts.join(", ")}`,
         "data-flow-focus": `lane:${lane.id}`, onclick: () => { fit(lane, true); cards.get(lane.nodes[0]?.id)?.focus({ preventScroll: true }); } });
       const section = h("section", { class: "flow-canvas-lane", "data-lane": lane.id },
-        h("header", {}, h("h2", { text: title }), tally), button, lane.nodes.map((node) => nodeCard(node, lane, tasks)));
+        h("header", { class: "flow-lane-standard" }, h("h2", { text: title }), tally), overview, button, lane.nodes.map((node) => nodeCard(node, lane, tasks)));
       place(section, lane.x, lane.y, lane.width, lane.height);
       return section;
     }));
@@ -416,6 +483,24 @@ export function createSpaceFlowCanvas(root, host) {
       paths.set(edge.id, { el, edge, position });
       return el;
     }));
+    bundleLayer.replaceChildren(...flowLaneBundles(layout).map((bundle) => {
+      const position = bundlePosition(bundle, layout.height);
+      const title = `${bundle.from.title} · ${bundle.to.title}, ${bundle.kind}: ${bundle.count}`;
+      const el = svg(document, "g", { "data-flow-edge": bundle.id, "data-flow-bundle": bundle.id,
+        "data-kind": bundle.kind, "data-count": bundle.count, "data-active": String(bundle.active),
+        "data-flow-focus": `edge:${bundle.id}`, "aria-label": title, role: "button", tabindex: "-1" });
+      const stroke = svg(document, "path", { d: position.path, class: "flow-edge-stroke" });
+      stroke.style.strokeWidth = String(1 + Math.min(4, Math.log2(bundle.count)));
+      const hit = svg(document, "path", { d: position.path, class: "flow-edge-hit" });
+      const count = svg(document, "text", { x: position.x, y: position.y, class: "flow-edge-label" });
+      count.textContent = String(bundle.count);
+      el.append(stroke, hit, count);
+      el.addEventListener("click", () => select(bundle.id, el));
+      const entry = { el, bundle, position };
+      bundles.set(bundle.id, entry);
+      for (const edge of bundle.members) bundleByEdge.set(edge.id, entry);
+      return el;
+    }));
     if (focus) root.querySelector(`[data-flow-focus="${CSS.escape(focus)}"]`)?.focus({ preventScroll: true });
     selectionStyle();
   }
@@ -424,7 +509,7 @@ export function createSpaceFlowCanvas(root, host) {
     if (reduced.matches) { el.dataset.new = "true"; return; }
     const dot = svg(document, "circle", { r: 5, class: "flow-message-pulse", "data-flow-pulse": event.id });
     const animation = svg(document, "animateMotion", { dur: getComputedStyle(root).getPropertyValue("--acon-duration-slow").trim() || "800ms",
-      path: position.path, begin: "indefinite", fill: "remove" });
+      path: edge.bundle && !edge.bundle.from.nodes.some((node) => node.id === event.from) ? position.reverse : position.path, begin: "indefinite", fill: "remove" });
     dot.append(animation);
     pulses.append(dot);
     animation.addEventListener("endEvent", () => dot.remove(), { once: true });
@@ -436,7 +521,12 @@ export function createSpaceFlowCanvas(root, host) {
     const events = activity.events();
     const at = Date.now();
     if (at >= newUntil) { freshMessages.clear(); newUntil = (Math.floor(at / 60000) + 1) * 60000; }
-    const current = flowCanvasLayout(model, events, { group, previous: changedGroup ? [] : layout?.lanes, now: at });
+    const available = { width: viewport.clientWidth - 16, height: viewport.clientHeight - 16 };
+    const size = JSON.stringify(available), keys = JSON.stringify(model.groups.map((lane) => lane.id));
+    const sameGrid = !changedGroup && size === layoutSize && keys === laneKeys;
+    layoutSize = size; laneKeys = keys;
+    const current = flowCanvasLayout(model, events, { group, previous: sameGrid ? layout?.lanes : [],
+      columns: sameGrid ? layout?.columns : undefined, available, now: at });
     eventRows = events.filter((event) => current.nodes.has(event.from) || current.nodes.has(event.to));
     const justObserved = events.filter((event) => event.kind === "message" && event.id > newest);
     newest = Math.max(newest, ...events.map((event) => event.id));
@@ -451,7 +541,8 @@ export function createSpaceFlowCanvas(root, host) {
     else if (changedState) selectionStyle();
     for (const event of justObserved) {
       const key = edgeKey(event);
-      const edge = paths.get(key);
+      const overview = viewport.dataset.band === "overview";
+      const edge = overview ? bundleByEdge.get(key) : paths.get(key);
       if (edge) { freshMessages.add(key); pulse(edge, event); }
     }
     if (reduced.matches) for (const [id, edge] of paths) {
@@ -459,10 +550,16 @@ export function createSpaceFlowCanvas(root, host) {
       if (value) { if (edge.el.dataset.new !== "true") edge.el.dataset.new = "true"; }
       else if (edge.el.hasAttribute("data-new")) delete edge.el.dataset.new;
     }
-    if (selected && !layout.nodes.has(selected) && !paths.has(selected) && !eventRows.some((event) => event.id === selectedEvent?.id)) clear(false);
+    if (reduced.matches) for (const { el, bundle } of bundles.values()) {
+      const value = bundle.members.some((edge) => freshMessages.has(edge.id));
+      if (value) { if (el.dataset.new !== "true") el.dataset.new = "true"; }
+      else if (el.hasAttribute("data-new")) delete el.dataset.new;
+    }
+    if (selected && !layout.nodes.has(selected) && !paths.has(selected) && !bundles.has(selected) && !eventRows.some((event) => event.id === selectedEvent?.id)) clear(false);
     renderActivity();
   }
-  const observer = new ResizeObserver(() => { if (visible && auto) fit(); });
+  function relayout() { if (visible && model) update(model, group, state); if (visible && auto) fit(); }
+  const observer = new ResizeObserver(relayout);
   observer.observe(viewport);
   return {
     update,

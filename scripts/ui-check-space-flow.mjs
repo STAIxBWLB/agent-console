@@ -241,7 +241,7 @@ async function canvasMotionProbe({ browser, ticket, report }) {
       await view.focus();
       for (let i = 0; i < 8; i++) await page.keyboard.press("-");
       assert.equal(await view.getAttribute("data-band"), "overview");
-      const action = view.locator('[data-kind="action"][data-active="true"] .flow-edge-stroke').first();
+      const action = view.locator('[data-flow-bundle][data-kind="action"][data-active="true"] .flow-edge-stroke').first();
       const animation = await action.evaluate((node) => getComputedStyle(node).animationName);
       assert.equal(animation, reducedMotion === "reduce" ? "none" : "flow-action-dash");
       await page.evaluate(() => {
@@ -255,13 +255,15 @@ async function canvasMotionProbe({ browser, ticket, report }) {
       const eventRow = page.locator(".flow-canvas-feed button").filter({ hasText: "Canvas motion probe" });
       await eventRow.waitFor();
       const target = view.locator('[data-kind="message"][aria-label="message: Agent 50 to Agent 1"]').first();
-      if (reducedMotion === "reduce") assert.equal(await target.getAttribute("data-new"), "true");
+      const bundle = view.locator('[data-flow-bundle][data-kind="message"][aria-label^="Demo hub 1 · Demo hub 5"]');
+      if (reducedMotion === "reduce") assert.equal(await bundle.getAttribute("data-new"), "true");
       const reply = await page.waitForResponse((response) => isSpaceResponse(response), { timeout: 15000 });
       await reply.finished();
       await settle(page);
       assert.equal(await page.evaluate(() => globalThis.pulseCount), reducedMotion === "reduce" ? 0 : 1);
       await eventRow.click();
       assert.equal(await target.getAttribute("data-selected"), "true");
+      assert.equal(await bundle.getAttribute("data-selected"), "true");
       await page.keyboard.press("Escape");
       assert(await eventRow.evaluate((node) => document.activeElement === node));
       await page.locator(".flow-canvas-activity > summary").click();
@@ -293,6 +295,11 @@ async function checkCanvasInputs(page, canvas, viewport) {
       return [css.borderRadius, css.borderTopStyle, css.borderTopWidth, css.transform].join("|");
     }));
     assert.equal(new Set(shapes).size, 5, `State shapes are not distinct in ${band}`);
+    const first = await canvas.locator('[data-node="demo:a0"]').getAttribute("data-flow-focus");
+    await viewport.focus();
+    await page.keyboard.press("Tab");
+    assert.equal(await page.evaluate(() => document.activeElement?.getAttribute("data-flow-focus")), first);
+    await viewport.focus();
     assert.equal(await canvas.locator(".flow-node-standard").first().isVisible(), band !== "compact");
     assert.equal(await canvas.locator(".flow-node-detail").first().isVisible(), band === "detail");
   }
@@ -324,7 +331,7 @@ export async function runFlowCanvas({ browser, ticket, report, output }) {
   for (const width of [375, 768, 1024, 1440]) for (const theme of ["light", "dark"]) for (const palette of ["default", "maru"]) for (const textPercent of [100, 200]) {
     const key = `flow-canvas-${width}-${theme}-${palette}-${textPercent}`;
     const coarse = width === 768 || width === 1024;
-    const context = await browser.newContext({ viewport: { width, height: 1000 }, colorScheme: theme,
+    const context = await browser.newContext({ viewport: { width, height: width === 1440 && textPercent === 100 ? 900 : 1000 }, colorScheme: theme,
       reducedMotion: "reduce", hasTouch: coarse, isMobile: coarse });
     const page = await context.newPage();
     page.setDefaultTimeout(8000);
@@ -345,7 +352,7 @@ export async function runFlowCanvas({ browser, ticket, report, output }) {
       await settle(page);
       assert.equal(await canvas.locator("[data-lane]").count(), 11);
       assert.equal(await canvas.locator("[data-node]").count(), 106);
-      assert.equal(await canvas.locator('[data-flow-edge][data-kind="message"]').count(), 150);
+      assert.equal(await canvas.locator('.flow-canvas-individual [data-flow-edge][data-kind="message"]').count(), 150);
       const snapshot = await canvas.evaluate((root) => {
         const area = root.querySelector(".flow-canvas-viewport").getBoundingClientRect();
         const controls = root.querySelector(".flow-canvas-zoom").getBoundingClientRect();
@@ -371,13 +378,52 @@ export async function runFlowCanvas({ browser, ticket, report, output }) {
       if (coarse) assert(snapshot.coarse && snapshot.height >= 44, `Coarse controls: ${JSON.stringify(snapshot)}`);
       await fitsPage(page, key);
       assert.equal(await canvas.getByRole("button", { name: "Fit canvas" }).innerText(), "AUTO");
+      const screenshot = `${key}.png`;
+      await page.screenshot({ path: join(output, screenshot) });
+      report.captures.push({ key, screenshot, width, theme, textPercent, view: "space-flow-canvas" });
+      if (theme === "light" && palette === "default" && textPercent === 100 && [375, 1440].includes(width)) {
+        const overview = await viewport.evaluate((view) => {
+          const paint = (node) => node.checkVisibility({ visibilityProperty: true });
+          const bundles = [...view.querySelectorAll("[data-flow-bundle]")].filter(paint);
+          const headers = [...view.querySelectorAll(".flow-lane-overview h2, .flow-overview-counts")].filter(paint);
+          const marks = [...view.querySelectorAll(".flow-canvas-node .flow-state-mark")].filter(paint).map((mark) => mark.getBoundingClientRect());
+          const height = (el) => {
+            const range = document.createRange();
+            range.selectNodeContents(el);
+            return Math.max(...[...range.getClientRects()].map((rect) => rect.height));
+          };
+          const crossesMark = bundles.some((bundle) => {
+            const line = bundle.querySelector(".flow-edge-stroke");
+            const matrix = line.getScreenCTM(), length = line.getTotalLength();
+            for (let distance = 0; distance <= length; distance += 4) {
+              const { x, y } = line.getPointAtLength(distance).matrixTransform(matrix);
+              if (marks.some((mark) => x > mark.left && x < mark.right && y > mark.top && y < mark.bottom)) return true;
+            }
+            return false;
+          });
+          const rect = view.getBoundingClientRect();
+          const lanes = [...view.querySelectorAll("[data-lane]")].map((lane) => lane.getBoundingClientRect());
+          const fullness = Math.max((Math.max(...lanes.map((lane) => lane.right)) - Math.min(...lanes.map((lane) => lane.left))) / rect.width,
+            (Math.max(...lanes.map((lane) => lane.bottom)) - Math.min(...lanes.map((lane) => lane.top))) / rect.height);
+          return { band: view.dataset.band, bundles: bundles.length, unique: new Set(bundles.map((el) => el.dataset.flowBundle)).size,
+            fontHeight: Math.min(...headers.filter((el) => el.textContent).map(height)), crossesMark, fullness,
+            individualHidden: getComputedStyle(view.querySelector(".flow-canvas-individual")).display === "none" };
+        });
+        assert(overview.band === "overview" && overview.bundles > 0 && overview.bundles < 100 && overview.bundles === overview.unique &&
+          !overview.crossesMark && overview.fontHeight >= 11 && overview.individualHidden && overview.fullness >= .8, JSON.stringify(overview));
+        await page.getByRole("group", { name: "Flow view" }).getByRole("button", { name: "List" }).focus();
+        const visited = [];
+        for (let i = 0; i < 8; i++) {
+          await page.keyboard.press("Tab");
+          const focus = await page.evaluate(() => document.activeElement?.getAttribute("data-flow-focus"));
+          if (focus) { visited.push(focus); break; }
+        }
+        assert(visited[0]?.startsWith("lane:"), `First canvas focus was ${visited[0]}`);
+      }
       if (width === 1440 && theme === "light" && palette === "default" && textPercent === 100) {
         await unchangedWrites(page);
         await checkCanvasInputs(page, canvas, viewport);
       }
-      const screenshot = `${key}.png`;
-      await page.screenshot({ path: join(output, screenshot) });
-      report.captures.push({ key, screenshot, width, theme, textPercent, view: "space-flow-canvas" });
       if (width === 1440 && textPercent === 100) {
         await viewport.focus();
         await page.keyboard.press("-");

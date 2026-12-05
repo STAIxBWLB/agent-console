@@ -463,7 +463,7 @@ export function createSpaceRenderer(root, host) {
     setHidden(summaryWaiting, !waiting);
     setText(summaryWaiting, waiting ? "Waiting for agent data." : "");
     if (!waiting) {
-      const grouped = filterSpaceModel(model, selection.group, "");
+      const grouped = filterSpaceModel(canvasVisible ? canvasModel : model, selection.group, "");
       for (const [state, button] of summaryButtons) {
         setText(button, `${grouped.actors.filter((a) => a.state === state).length} ${state}`);
         button.setAttribute("aria-pressed", String(selection.state === state));
