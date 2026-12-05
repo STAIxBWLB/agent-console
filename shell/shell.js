@@ -2713,9 +2713,16 @@ function resumeVisiblePolling() {
 document.addEventListener("visibilitychange", resumeVisiblePolling);
 
 async function boot() {
-  const requested = new URLSearchParams(location.search).get("palette");
+  const query = new URLSearchParams(location.search);
+  const requested = query.get("palette");
   const palette = requested === "maru" || requested === "default" ? requested : store("acon.palette") === "maru" ? "maru" : "default";
   applyTheme(themeChoice(), palette);
+  if (query.has("palette")) {
+    // Apply the request once; a later System choice must survive reload.
+    query.delete("palette");
+    const search = query.toString();
+    history.replaceState(history.state, "", `${location.pathname}${search ? `?${search}` : ""}${location.hash}`);
+  }
   if (document.documentElement.dataset.static === "true") {
     try {
       const response = await fetch("/config.json", { cache: "no-store", credentials: "omit" });
