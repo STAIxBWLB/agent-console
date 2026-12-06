@@ -154,17 +154,36 @@ export function flowLaneBundles(layout) {
   return [...bundles.values()];
 }
 
-function bundlePosition({ from, to, kind }, height) {
-  const offset = { message: 3, relation: 6, action: 9 }[kind];
-  const ay = from.y + Math.min(80, from.height / 2), by = to.y + Math.min(80, to.height / 2);
-  if (from.id === to.id) {
-    const x = from.x - offset, y = ay - 25;
-    return { path: `M ${x} ${y} L ${x} ${y + 50}`, reverse: `M ${x} ${y + 50} L ${x} ${y}`, x, y: ay };
+// Each bundle gets its own track in every gutter or run band it uses: sort the
+// users by (upper lane, lower lane, kind) and spread them evenly across GAP.
+export function flowBundleTracks(bundles, height) {
+  const kinds = { message: 0, relation: 1, action: 2 };
+  const order = (a, b) => a.from.index - b.from.index || a.to.index - b.to.index || kinds[a.kind] - kinds[b.kind];
+  const groups = new Map();
+  const use = (key, bundle) => { const list = groups.get(key) ?? []; list.push(bundle); groups.set(key, list); };
+  const mid = (lane) => lane.y + Math.min(80, lane.height / 2);
+  const band = (bundle) => mid(bundle.from) + mid(bundle.to) < height ? "above" : "below";
+  for (const bundle of bundles) {
+    use(`x:${bundle.from.x}`, bundle);
+    if (bundle.to.x !== bundle.from.x) { use(`x:${bundle.to.x}`, bundle); use(`y:${band(bundle)}`, bundle); }
   }
-  // Vertical gutters run between columns. Cross columns only outside every lane.
-  const ax = from.x - offset, bx = to.x - offset;
-  if (ax === bx) return { path: `M ${ax} ${ay} L ${bx} ${by}`, reverse: `M ${bx} ${by} L ${ax} ${ay}`, x: ax, y: (ay + by) / 2 };
-  const y = ay + by < height ? -offset : height + offset;
+  const offsets = new Map();
+  for (const [key, list] of groups) list.sort(order).forEach((bundle, i) => offsets.set(`${key}|${bundle.id}`, (i + 1) * GAP / (list.length + 1)));
+  return new Map(bundles.map((bundle) => {
+    const { from, to, id } = bundle;
+    const ax = from.x - offsets.get(`x:${from.x}|${id}`), ay = mid(from), by = mid(to);
+    if (from.id === to.id) {
+      const y = ay - 25;
+      return [id, { path: `M ${ax} ${y} L ${ax} ${y + 50}`, reverse: `M ${ax} ${y + 50} L ${ax} ${y}`, x: ax, y: ay }];
+    }
+    if (from.x === to.x) return [id, { path: `M ${ax} ${ay} L ${ax} ${by}`, reverse: `M ${ax} ${by} L ${ax} ${ay}`, x: ax, y: (ay + by) / 2 }];
+    // Vertical gutters run between columns. Cross columns only outside every lane.
+    const bx = to.x - offsets.get(`x:${to.x}|${id}`), side = band(bundle), run = offsets.get(`y:${side}|${id}`);
+    return [id, bundlePath(ax, ay, bx, by, side === "above" ? -run : height + run)];
+  }));
+}
+
+function bundlePath(ax, ay, bx, by, y) {
   return {
     path: `M ${ax} ${ay} V ${y} H ${bx} V ${by}`,
     reverse: `M ${bx} ${by} V ${y} H ${ax} V ${ay}`,
@@ -483,8 +502,9 @@ export function createSpaceFlowCanvas(root, host) {
       paths.set(edge.id, { el, edge, position });
       return el;
     }));
-    bundleLayer.replaceChildren(...flowLaneBundles(layout).map((bundle) => {
-      const position = bundlePosition(bundle, layout.height);
+    const laneBundles = flowLaneBundles(layout), tracks = flowBundleTracks(laneBundles, layout.height);
+    bundleLayer.replaceChildren(...laneBundles.map((bundle) => {
+      const position = tracks.get(bundle.id);
       const title = `${bundle.from.title} · ${bundle.to.title}, ${bundle.kind}: ${bundle.count}`;
       const el = svg(document, "g", { "data-flow-edge": bundle.id, "data-flow-bundle": bundle.id,
         "data-kind": bundle.kind, "data-count": bundle.count, "data-active": String(bundle.active),

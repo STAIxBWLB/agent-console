@@ -402,15 +402,34 @@ export async function runFlowCanvas({ browser, ticket, report, output }) {
             return false;
           });
           const rect = view.getBoundingClientRect();
+          // AC1 (#175): no two bundles share a vertical x or a horizontal y over an overlapping range.
+          const segments = bundles.map((bundle) => {
+            const tokens = bundle.querySelector(".flow-edge-stroke").getAttribute("d").trim().split(/\s+/);
+            const out = [];
+            let x = 0, y = 0;
+            for (let i = 0; i < tokens.length;) {
+              const command = tokens[i++];
+              let nx = x, ny = y;
+              if (command === "M" || command === "L") { nx = Number(tokens[i++]); ny = Number(tokens[i++]); }
+              else if (command === "V") ny = Number(tokens[i++]);
+              else if (command === "H") nx = Number(tokens[i++]);
+              if (command !== "M") out.push(nx === x ? { axis: "v", at: x, lo: Math.min(y, ny), hi: Math.max(y, ny) } : { axis: "h", at: y, lo: Math.min(x, nx), hi: Math.max(x, nx) });
+              x = nx; y = ny;
+            }
+            return { id: bundle.dataset.flowBundle, out };
+          });
+          const shared = [];
+          for (const [i, a] of segments.entries()) for (const b of segments.slice(i + 1)) for (const s of a.out) for (const t of b.out)
+            if (s.axis === t.axis && Math.abs(s.at - t.at) < 0.01 && Math.min(s.hi, t.hi) > Math.max(s.lo, t.lo)) shared.push(`${a.id} ${b.id}`);
           const lanes = [...view.querySelectorAll("[data-lane]")].map((lane) => lane.getBoundingClientRect());
           const fullness = Math.max((Math.max(...lanes.map((lane) => lane.right)) - Math.min(...lanes.map((lane) => lane.left))) / rect.width,
             (Math.max(...lanes.map((lane) => lane.bottom)) - Math.min(...lanes.map((lane) => lane.top))) / rect.height);
           return { band: view.dataset.band, bundles: bundles.length, unique: new Set(bundles.map((el) => el.dataset.flowBundle)).size,
-            fontHeight: Math.min(...headers.filter((el) => el.textContent).map(height)), crossesMark, fullness,
+            fontHeight: Math.min(...headers.filter((el) => el.textContent).map(height)), crossesMark, fullness, shared,
             individualHidden: getComputedStyle(view.querySelector(".flow-canvas-individual")).display === "none" };
         });
         assert(overview.band === "overview" && overview.bundles > 0 && overview.bundles < 100 && overview.bundles === overview.unique &&
-          !overview.crossesMark && overview.fontHeight >= 11 && overview.individualHidden && overview.fullness >= .8, JSON.stringify(overview));
+          !overview.crossesMark && !overview.shared.length && overview.fontHeight >= 11 && overview.individualHidden && overview.fullness >= .8, JSON.stringify(overview));
         await page.getByRole("group", { name: "Flow view" }).getByRole("button", { name: "List" }).focus();
         const visited = [];
         for (let i = 0; i < 8; i++) {
