@@ -6,10 +6,10 @@ import { harness } from "./space-team.test.ts";
 const source = readFileSync(new URL("../shell/space-flow.js", import.meta.url), "utf8");
 const canvasSource = readFileSync(new URL("../shell/space-flow-canvas.js", import.meta.url), "utf8");
 const sourceForTest = (text: string) => text.replace(/^import .*;$/gm, "").replace(/^export /gm, "");
-const { createActivityBuffer, flowEdges, createSpaceFlow, flowCanvasLayout, flowBand } = runInNewContext(
+const { createActivityBuffer, flowEdges, createSpaceFlow, flowCanvasLayout, flowBand, flowBundleTracks } = runInNewContext(
   `${sourceForTest(source)}
 ${sourceForTest(canvasSource)}
-({createActivityBuffer,flowEdges,createSpaceFlow,flowCanvasLayout,flowBand})`,
+({createActivityBuffer,flowEdges,createSpaceFlow,flowCanvasLayout,flowBand,flowBundleTracks})`,
 );
 const actors = [{ id: "a", name: "Sender", group: "alpha" }, { id: "b", name: "Recipient", group: "alpha" }];
 const message = (at = "one", from = "a", to = "b") => ({ kind: "message", from, to, at, label: "Task" });
@@ -263,4 +263,21 @@ test("canvas activity is bounded and active, recent and unknown actions differ",
   expect(flowCanvasLayout(ended, buffer.events(), { now }).edges).toEqual([expect.objectContaining({ active: false })]);
   now += 30 * 60000;
   expect(flowCanvasLayout(ended, buffer.events(), { now }).edges).toEqual([]);
+});
+
+test("each Overview bundle takes its own gutter and run track", () => {
+  const lane = (index: number, x: number, y: number) => ({ id: `l${index}`, index, x, y, height: 100 });
+  const [a, b, c, d] = [lane(0, 0, 0), lane(1, 0, 112), lane(2, 0, 224), lane(3, 312, 0)];
+  const bundle = (kind: string, from: any, to: any) => ({ id: `${kind}:${from.id}:${to.id}`, kind, from, to });
+  const bundles = [bundle("message", b, c), bundle("message", a, c), bundle("relation", a, b), bundle("action", a, a), bundle("message", a, d)];
+  const tracks = flowBundleTracks(bundles, 324);
+  const xs = (id: string) => [...tracks.get(id).path.matchAll(/(?:M|L) (-?[\d.]+)/g)].map((m: RegExpMatchArray) => Number(m[1]));
+  // Gutter left of column 0 holds five users sorted by (upper, lower, kind): a-a, a-b, a-c, a-d, b-c.
+  const gutter = ["action:l0:l0", "relation:l0:l1", "message:l0:l2", "message:l0:l3", "message:l1:l2"].map((id) => xs(id)[0]);
+  expect(gutter).toEqual([1, 2, 3, 4, 5].map((i) => -i * 12 / 6));
+  expect(new Set(gutter).size).toBe(5);
+  // The cross-column bundle is alone in the far gutter and in the run band above the lanes.
+  expect(tracks.get("message:l0:l3").path).toBe("M -8 50 V -6 H 306 V 50");
+  expect(tracks.get("message:l0:l3").reverse).toBe("M 306 50 V -6 H -8 V 50");
+  expect(tracks.get("action:l0:l0").path).toBe("M -2 25 L -2 75");
 });
