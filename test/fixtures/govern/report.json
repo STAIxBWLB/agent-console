@@ -1,0 +1,10 @@
+{
+  "tools": [{"label":"codex","tokens":182040,"aboveContextFraction":0.63}, {"label":"kilo","tokens":0,"aboveContextFraction":0}],
+  "repos": [{"label":"fixture/console","tokens":104000,"aboveContextFraction":0.53}, {"label":"fixture/empty"}],
+  "placements": [
+    {"at":"2026-12-06T09:00:00Z","tool":"codex","label":"available-plan","reason":"Lower projected window usage","mode":"shadow"},
+    {"at":"2026-12-06T08:00:00Z","tool":"codex","label":"fast-plan","reason":"Read /home/example and person@example.invalid","mode":"off"},
+    {"tool":"kilo","reason":"confidential placement rule","privateFields":["reason"],"mode":"enforce"},
+    {"tool":"kilo","reason":"<script>fixture attack</script>","mode":"invalid"}
+  ]
+}

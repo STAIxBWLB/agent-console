@@ -1,0 +1,14 @@
+{
+  "accounts": [
+    {"label":"fast-plan","pace":1.4,"usedFraction":0.7,"resetAt":"2026-12-13T00:00:00Z","projectedExhaustionAt":"2026-12-10T00:00:00Z"},
+    {"label":"available-plan","pace":0,"usedFraction":0,"resetAt":"2026-12-13T00:00:00Z"},
+    {"label":"secret-private-row","private":true,"pace":1},
+    {"label":"person@example.invalid","usedFraction":0.5,"home":"/home/example"},
+    {"label":"/Users/example","pace":0.2}
+  ],
+  "credits": [
+    {"label":"monthly-credit","balance":900,"monthlyCap":1000,"expiresAt":"2026-12-14T00:00:00Z"},
+    {"label":"unknown-credit","balance":{"value":123456,"private":true},"monthlyCap":100,"privateFields":["monthlyCap"]}
+  ],
+  "internal": {"email":"fixture@example.invalid","raw":"<script>private fixture</script>"}
+}

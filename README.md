@@ -311,6 +311,14 @@ A tool registers by writing `$AGENTHUB_HOME/console/plugins/<tool>.json` (defaul
 
 The module's default export is a `ConsolePlugin` (`@staix/agent-console/contract`): a manifest with panels and capabilities, and `open()` returning a provider with `assets.js` (an ES module), optional `assets.css`, `snapshot()` and `action()`. The console refuses a module whose hash changed until the tool's setup runs again. The hash covers the entry file only; files it imports are not hashed, but the import scan refuses an import outside the plugin's package.
 
+The package includes the read-only Usage governor panel at `plugins/govern/plugin.ts`. For a manual setup, use the installed package's absolute path to that file as `module`, compute its SHA-256, and save the registration as `$AGENTHUB_HOME/console/plugins/govern.json`:
+
+```json
+{ "api": 1, "tool": "govern", "module": "/abs/path/to/agent-console/plugins/govern/plugin.ts", "sha256": "<sha256 of plugin.ts>" }
+```
+
+The console process must be able to run `asuite` on its PATH. Usage reads governor status and reports independently, displays a cause when either is unavailable, and shows two warnings for early exhaustion and soon-expiring credits. The input shape is fixture-backed pending the agent-suite governor release. The panel exposes no actions or commands.
+
 Versions and upgrades (#26):
 - API range: `"apiMin"` and `"apiMax"` (in the registration file and in the manifest) declare the console apis a plugin works with; `"api"` alone means that one api. This console speaks api 1. A plugin whose range does not overlap is listed as invalid with the ranges named.
 - Versioned registrations: a tool may write `plugins/<tool>@<version>.json` (semantic version) beside `plugins/<tool>.json`. Per tool the newest one that verifies and loads is used; if it fails to load, the next one is tried; the others are listed as `superseded`.

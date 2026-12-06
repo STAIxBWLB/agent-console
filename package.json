@@ -35,6 +35,7 @@
     "src/",
     "bin/",
     "shell/",
+    "plugins/",
     "test/fixtures/review/",
     "README.md",
     "docs/push-phone-receipt.md",

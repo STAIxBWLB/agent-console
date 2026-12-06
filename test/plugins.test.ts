@@ -1,6 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import { createHash } from "node:crypto";
-import { chmodSync, mkdirSync, mkdtempSync, readFileSync, symlinkSync, writeFileSync } from "node:fs";
+import { chmodSync, copyFileSync, mkdirSync, mkdtempSync, readFileSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { basename, join } from "node:path";
 import { realpathSync } from "node:fs";
@@ -35,6 +35,19 @@ describe("plugin discovery", () => {
     const loaded = await loadPlugins(scan, ctx(dir));
     expect(loaded[0]?.status).toBe("ready");
     expect(loaded[0]?.manifest?.title).toBe("Demo");
+  });
+
+  test("the bundled Usage plugin loads from a hashed manual registration", async () => {
+    const installed = mkdtempSync(join(tmpdir(), "acon-govern-package-"));
+    const directory = join(installed, "plugins", "govern");
+    mkdirSync(directory, { recursive: true, mode: 0o700 });
+    writeFileSync(join(installed, "package.json"), JSON.stringify({ name: "@staix/agent-console" }));
+    for (const file of ["plugin.ts", "panel.js"]) copyFileSync(join(import.meta.dir, "..", "plugins", "govern", file), join(directory, file));
+    const modulePath = join(directory, "plugin.ts");
+    const dir = home({ "govern.json": { api: 1, tool: "govern", module: modulePath, sha256: sha(modulePath) } });
+    const entries = await loadPlugins(scanPlugins(dir), ctx(dir));
+    expect(entries[0]).toMatchObject({ status: "ready", manifest: { tool: "govern", panels: [{ id: "govern", title: "Usage", maxAgeMs: 30_000 }] } });
+    expect(entries[0]?.provider?.assets.js).toContain("export default function governPanel");
   });
 
   test("a changed module is reported stale and never imported", async () => {
