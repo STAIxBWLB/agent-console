@@ -2,6 +2,10 @@
 
 ## [Unreleased]
 
+### Added
+
+- Ship an opt-in, read-only Usage governor plugin for account pace, credit expiry, weekly use, and placement decisions. Missing sources remain unknown (#176).
+
 ## [0.4.1] - 2026-12-05
 
 ### Changed
