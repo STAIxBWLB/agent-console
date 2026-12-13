@@ -22,12 +22,39 @@ The known producers, the contract api their registrations declare and the agent-
 | `ares` | [agent-research](https://github.com/STAIxBWLB/agent-research) | `ares setup console --apply` | 1 | commit 27e4f89 (0.1.2) |
 <!-- /facts:producers -->
 
-## Use
+## Install
 
-Install the published package, or run `bun install` and `bun bin/acon.js` from a checkout:
+Choose one installation method. Both use [Bun](https://bun.sh) 1.4.4 or later.
+
+### Standalone install
+
+For a new shell, keep the directory printed by `bun pm bin -g` on `PATH`.
 
 ```sh
 bun add -g @staix/agent-console
+acon help
+```
+
+### Install with asuite
+
+With [Agent Suite](https://github.com/STAIxBWLB/agent-suite#install) on macOS or Linux, preview the selection, then install and check which executable your shell finds.
+
+```sh
+asuite install acon --dry-run
+asuite install acon
+command -v acon
+acon help
+```
+
+Keep `$HOME/.local/bin` on `PATH`. If another copy takes precedence, check its location before updating. Use `asuite update acon` for the Suite-managed copy.
+
+## Use
+
+Installation leaves the console stopped. Run `acon ui` for the local browser interface or configure `acon serve` separately for a resident server.
+
+From a development checkout, run `bun install` and use `bun bin/acon.js` in place of `acon`. To start the installed CLI or inspect its plugins, use the relevant command below.
+
+```sh
 acon ui                       # opens the browser with a one-time link
 acon ui --no-open --json
 acon plugins                  # registered plugins and their hash check
