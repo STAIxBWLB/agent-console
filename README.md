@@ -28,6 +28,8 @@ Choose one installation method. Both use [Bun](https://bun.sh) 1.4.4 or later.
 
 ### Standalone install
 
+For a new shell, keep the directory printed by `bun pm bin -g` on `PATH`.
+
 ```sh
 bun add -g @staix/agent-console
 acon help
@@ -47,6 +49,8 @@ acon help
 Keep `$HOME/.local/bin` on `PATH`. If another copy takes precedence, check its location before updating. Use `asuite update acon` for the Suite-managed copy.
 
 ## Use
+
+Installation leaves the console stopped. Run `acon ui` for the local browser interface or configure `acon serve` separately for a resident server.
 
 From a development checkout, run `bun install` and use `bun bin/acon.js` in place of `acon`. To start the installed CLI or inspect its plugins, use the relevant command below.
 
