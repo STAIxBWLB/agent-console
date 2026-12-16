@@ -129,11 +129,15 @@ export async function readProject(project: string, run: GhRunner = runGh): Promi
       ids.add(id);
       if (item.isArchived === true) { archived++; continue; }
       if (item.isArchived !== false) invalid();
+      if (item.type === "DRAFT_ISSUE" || row(item.content).__typename === "DraftIssue") {
+        throw new TrackerError(`Draft issue at project item ${ids.size}. Convert it to an issue or archive it before importing.`);
+      }
       const entry = source(item.content);
       if (item.type !== (entry.kind === "issue" ? "ISSUE" : "PULL_REQUEST")) invalid();
       if (urls.has(entry.url)) changed();
       urls.add(entry.url);
-      const status = row(item.fieldValueByName).name;
+      // A project item without a Status returns null even when the read succeeded.
+      const status = item.fieldValueByName === null ? null : row(item.fieldValueByName).name;
       if (status !== "Todo" && status !== "In Progress" && status !== "Done") {
         throw new TrackerError("Unsupported project status. Set every active item to Todo, In Progress or Done before importing.");
       }

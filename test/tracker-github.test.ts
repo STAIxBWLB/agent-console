@@ -65,6 +65,32 @@ test("a truncated pass, changing board, repeated cursor, item id or normalized r
   }
 });
 
+test("an unset Status suggests the same three choices as an unsupported value", async () => {
+  for (const fieldValueByName of [null, { name: "Later" }]) {
+    const run = fake(page([{ ...item(1), fieldValueByName }])).run;
+    await expect(readProject("desk/9", run)).rejects.toThrow(
+      "Unsupported project status. Set every active item to Todo, In Progress or Done before importing.");
+  }
+});
+
+test("active drafts need conversion or archiving even without a status, archived drafts are skipped", async () => {
+  const draft = { ...item(2), type: "DRAFT_ISSUE", content: { __typename: "DraftIssue" }, fieldValueByName: null };
+  for (const active of [draft, { ...draft, type: "ISSUE" }, { ...draft, content: null }]) {
+    const pages = fake(page([item(1)], 2, "second"), page([active], 2));
+    await expect(readProject("desk/9", pages.run)).rejects.toThrow(
+      "Draft issue at project item 2. Convert it to an issue or archive it before importing.");
+  }
+  const skipped = await readProject("desk/9", fake(page([{ ...draft, isArchived: true }])).run);
+  expect(skipped).toEqual({ items: [], archived: 1, total: 1 });
+});
+
+test("missing content or malformed fields still report an incomplete read", async () => {
+  for (const bad of [{ ...item(1), content: null, fieldValueByName: null }, { ...item(1), fieldValueByName: [] }]) {
+    await expect(readProject("desk/9", fake(page([bad])).run)).rejects.toThrow(
+      "GitHub returned incomplete or invalid data. Check access to all items and retry the read.");
+  }
+});
+
 test("malformed or inaccessible active items and partial GraphQL responses are never skipped", async () => {
   const base = item(1);
   for (const bad of [
