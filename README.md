@@ -72,6 +72,7 @@ All commands, as `acon help` prints them:
   token       Create a bearer token file
   setup       Prepare or install a LaunchAgent
   plugins     List registered plugins
+  tracker     List and manage cross-repository development work
   principal   List or enable and disable principals
   install     Install or list pets and asset packages
   version     Show the console version
@@ -82,6 +83,47 @@ All commands, as `acon help` prints them:
 The server listens on 127.0.0.1 only and exits 5 minutes after the last request. The link works once and expires after 60 seconds.
 
 Keys: `Cmd/Ctrl K` palette, `j`/`k` move, `Space` peek, `Enter` open, `1` primary answer, `2` second answer, `h` snooze for an hour, `?` all keys.
+
+### Dev Tracker
+
+Use Dev Tracker to keep a development backlog across repositories, including issues with no running agent or hub task. Acon stores membership and the three board statuses (Todo, In Progress, Done) on one node. The separate Space > Tracker view shows live cards reported by tools.
+
+**Start with a local board.** Use the same `AGENTHUB_HOME` for the CLI and console. The CLI works before you register the panel. This example works offline with no GitHub credentials.
+
+```sh
+acon tracker add https://github.com/example/project/issues/42 --title "Document keyboard shortcuts"
+acon tracker move https://github.com/example/project/issues/42 "In Progress"
+acon tracker list --repo example/project --status "In Progress" --query keyboard
+acon tracker list --json
+```
+
+Use a canonical github.com issue or pull request URL (`/issues/42` or `/pull/42`). Adding an existing reference again leaves it unchanged. Omit `--title` to read the title and source metadata with the authenticated `gh` CLI. New open items start in Todo and closed or merged items in Done. With a manual title, the initial status is Todo and GitHub state is unknown until the first refresh. `--json` is available on every tracker command.
+
+**Bring an existing GitHub user project over once.** Supply the user and project number as `OWNER/NUMBER`. The CLI needs read access to the project and its repositories. Check `gh auth status` first. Preview, inspect the counts, then apply.
+
+```sh
+acon tracker import example/1 --json
+acon tracker import example/1 --apply
+acon tracker refresh --json
+acon tracker refresh --apply
+```
+
+Import reads all pages and skips archived items. Active issues and PRs must have a Status of Todo, In Progress or Done. The importer checks counts, cursors, identities and metadata before committing. A missing item, draft, inaccessible reference, unknown status or incomplete labels or assignees (up to 100 each) stops the import. Multi-page reads cannot guarantee a consistent point in time while the project changes. Reimport only adds missing items, preserving local edits and the original separation between GitHub state and project status.
+
+**Keep the board current.** Refresh reads tracked references directly, independent of Projects. Use `acon tracker refresh URL` to limit it to one item. After the first observation, a change to closed or merged moves the item to Done, and reopening moves it to Todo. A stable GitHub state leaves your status alone. Preview shows the affected references. Each `--apply` reads the source again and commits the batch together. A concurrent local edit to a selected item aborts refresh. These commands never change GitHub. No background sync runs.
+
+**Enable the browser panel on a trusted node.** Anyone with console access to that node can see the board, including private titles, labels and assignees. Keep sensitive work in a separate family home. Use the full installed package with its bundled plugins.
+
+```sh
+acon tracker setup
+acon tracker setup --apply
+acon plugins
+acon ui
+```
+
+Open Dev Tracker in the rail (`#/local/tracker`). Switch between Board and Table, combine repository, status and keyword filters, and select a range to see more items. Search covers the entire board, including labels, assignees and issue numbers. Add item accepts a URL and title locally. Move changes only the board status. Both actions use the console confirmation dialog and refresh the preview if the record changed. A read-only node refuses edits. The panel never invokes `gh`.
+
+Data lives in `$AGENTHUB_HOME/console/tracker/board.sqlite` (directory 0700, file 0600). The default home is `~/.agenthub`. Setup registers `console/plugins/tracker.json` in that home. After an upgrade, rerun setup to check the installed module and update its hash. To switch package paths or disable the panel, move the existing registration outside the plugins directory and restart the console. The database remains available to the CLI.
 
 ### Pet and Mini
 
@@ -577,6 +619,8 @@ Before UI PRs, run `node scripts/ui-check.mjs`. It finds an existing Playwright 
 The full probe also runs a two-node static-shell matrix at 375/1440 px in both themes and text sizes, checking node ownership, auth, offline and origin-refused states. `--static-only` runs that focused matrix. `--visual-only` runs an isolated `acon serve` Mermaid probe in light/dark themes, checking initially hidden frames with natural scheduling and suspended frame callbacks, malformed-source fallback, the source cap, and a theme change while the panel is hidden, which must redraw in the new theme at full height once the panel is shown.
 
 Use `PLAYWRIGHT_MODULE` for an absolute Playwright or playwright-core module path, `PLAYWRIGHT_EXECUTABLE_PATH` for an existing Chromium executable, and `BUN_BIN` for Bun when it is not on PATH. `--output <dir>` changes the artifact directory; `--baseline <report.json>` compares 100% text metrics against an earlier run (1 px tolerance). `--force-overflow` is a negative control and must exit non-zero; `--visual-only` has no overflow control and refuses it. An isolated server that does not answer `/healthz` within 10 s stops the probe with its stderr tail. Use the workspace's remote runner when local browser workloads are deferred.
+
+`--dev-tracker-only` exercises Dev Tracker with 1,024 synthetic items, both layouts, filtering and pagination, and keyboard add, cancel, move and reload. Use `--force-overflow` with it to verify that the layout check catches a broken page.
 
 `--space-tracker-only` runs the Tracker matrix (375/768/1024/1440 px, light/dark, 100%/200% text): columns, Done disclosure by width, github.com-only ref chips, no horizontal page scroll or clipped card text, keyboard reach with visible focus, and `q=` across reload and Back. The full run and `--space-views-only` include it.
 

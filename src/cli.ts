@@ -10,6 +10,8 @@ import { DEFAULT_INDEX, fetchIndex, installPackage, InstallError, printable } fr
 import { serveConfigDiagnostic, type ServeArgs, type ServeOptions } from "./serve.ts";
 import { LABEL, LAUNCHD_ENV, launchdPlist, newTokenFile, reloadAgentDiagnostic, stableBun, tokenPath } from "./setup.ts";
 import { HELP, GLOBAL_FLAGS, commandLines } from "./cli-help.ts";
+import { trackerCommand, trackerUsage } from "./tracker-cli.ts";
+import { TrackerError } from "./tracker.ts";
 import { homedir } from "node:os";
 import { dirname, isAbsolute, join, resolve } from "node:path";
 import { lstatSync, mkdirSync, realpathSync, writeFileSync } from "node:fs";
@@ -98,10 +100,14 @@ export function parse(argv: string[]): { command: string; flags: Set<string>; ar
   const sub = SUBCOMMANDS[command];
   if (sub && rest[0] !== sub) return refuse(`${command} takes the subcommand ${sub}`, `acon help ${command}`);
   if (sub) rest.shift();
-  const args = command === "install" || command === "principal" ? rest.filter((arg) => !arg.startsWith("--")) : [];
+  const args = command === "install" || command === "principal" || command === "tracker" ? rest.filter((arg) => !arg.startsWith("--")) : [];
   const unknown = rest.find((arg) => !args.includes(arg) && !allowed.includes(arg));
   if (unknown) return refuse(`unknown option for ${command}: ${unknown}`);
   const flags = new Set(rest.filter((arg) => !args.includes(arg)));
+  if (command === "tracker") {
+    const problem = trackerUsage(args, flags, values);
+    if (problem) return refuse(problem);
+  }
   if (command === "install") {
     if (flags.has("--list") ? args.length > 0 || flags.has("--force") : args.length !== 1) return refuse("install takes one package name, https URL or directory, or --list");
   }
@@ -384,6 +390,22 @@ export async function main(argv: string[]): Promise<number> {
   }
   const home = familyHome();
   if (command === "install") return await install(home, args[0], flags);
+  if (command === "tracker") {
+    try {
+      const result = await trackerCommand(home, args, flags, values);
+      if (flags.has("--json")) output.json(result);
+      else {
+        output.line(result.message);
+        if ("items" in result && result.items) for (const item of result.items) output.line(item.status + "  " + item.url + "  " + item.title);
+        if ("changes" in result) for (const change of result.changes) output.line(change.url + "  " + change.from + " -> " + change.to);
+        if ("file" in result) output.line(result.file);
+        if ("applied" in result && !result.applied && args[0] !== "setup") output.line("Run again with --apply to save changes locally.");
+      }
+      return EXIT.ok;
+    } catch (error) {
+      return fail(error instanceof TrackerError ? error.message : "Tracker storage failed. Check permissions and free space under AGENTHUB_HOME/console.", EXIT.fail, "acon help tracker");
+    }
+  }
   if (command === "principal") return principalCommand(home, args, flags);
   if (command === "token") return token(home, values["--file"]?.[0], flags.has("--force"));
   if (command === "setup") return setupLaunchd(home, values, flags);

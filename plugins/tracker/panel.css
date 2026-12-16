@@ -1,0 +1,117 @@
+.dev-tracker {
+  container-type: inline-size;
+  display: grid;
+  gap: var(--acon-space-4);
+  overflow-wrap: anywhere;
+  font-variant-numeric: tabular-nums;
+}
+.dev-tracker :is(h1, h2, p) { margin: 0; }
+.dev-tracker :is(h1, h2, strong) { font-weight: 600; line-height: 1.35; }
+.dev-tracker h1 { font-size: var(--acon-text-2xl); }
+.dev-tracker h2 { font-size: var(--acon-text-lg); }
+.dev-tracker :is(input, select) {
+  min-width: 0;
+  max-width: 100%;
+  min-height: 36px;
+  padding: var(--acon-space-1) var(--acon-space-2);
+  color: var(--acon-text);
+  background-color: var(--acon-surface);
+  border: 1px solid var(--acon-line-control);
+  border-radius: var(--acon-radius-2);
+  font: inherit;
+}
+.dev-tracker .btn { min-height: 36px; font-size: var(--acon-text-md); }
+.dt-head, .dt-heading, .dt-form, .dt-filters, .dt-views, .dt-move > div, .dt-card footer {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: var(--acon-space-2);
+}
+.dt-head { gap: var(--acon-space-3); }
+.dt-head > div:first-child { flex: 1 1 12rem; }
+.dt-count, .dt-labels, .dt-owner, .dt-batch > p, .dt-card footer, .dev-tracker th, .dev-tracker label > span {
+  color: var(--acon-text-2);
+  font-size: var(--acon-text-sm);
+}
+.dt-views {
+  padding: var(--acon-space-1);
+  border-radius: var(--acon-radius-3);
+  background: var(--acon-surface-2);
+  gap: var(--acon-space-1);
+}
+.dt-views .btn { border-color: transparent; background: transparent; color: var(--acon-text-2); }
+.dt-views .btn:hover { color: var(--acon-text); }
+.dt-views .btn[aria-pressed="true"] { background: var(--acon-surface); color: var(--acon-accent-text); font-weight: 600; }
+.dt-form, .dt-filters { align-items: end; gap: var(--acon-space-3); }
+.dt-form, .dt-card, .dev-tracker table {
+  background: var(--acon-surface);
+  border: 1px solid var(--acon-line);
+  border-radius: var(--acon-radius-3);
+}
+.dt-form { padding: var(--acon-space-4); }
+.dev-tracker label {
+  display: grid;
+  gap: var(--acon-space-1);
+  min-width: 0;
+  flex: 1 1 12rem;
+}
+.dev-tracker label:first-child { flex: 2 1 16rem; }
+.dt-filters label:nth-child(3) { flex: 0 1 10rem; }
+.dev-tracker label > span { font-weight: 500; }
+.dt-board {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  align-items: start;
+  gap: var(--acon-space-4);
+}
+.dt-board > .empty { grid-column: 1 / -1; }
+.dt-batch, .dt-card, .dt-identity {
+  display: grid;
+  min-width: 0;
+  gap: var(--acon-space-2);
+}
+.dt-heading { justify-content: space-between; min-height: 36px; }
+.dt-heading h2 { display: flex; align-items: center; gap: var(--acon-space-2); }
+.dt-heading h2 span {
+  padding: 0 var(--acon-space-2);
+  border-radius: 999px;
+  font-size: var(--acon-text-sm);
+  line-height: 1.6;
+  color: var(--acon-text-2);
+  background: var(--acon-surface-2);
+}
+.dt-heading select { font-size: var(--acon-text-sm); }
+.dt-card { padding: var(--acon-space-3) var(--acon-space-4); }
+.dt-identity { gap: var(--acon-space-1); }
+.dt-identity strong { font-size: var(--acon-text-base); }
+.dt-ref { justify-self: start; font: var(--acon-text-xs)/1.5 var(--acon-font-mono); text-underline-offset: 2px; }
+.dt-card footer { justify-content: space-between; }
+.dt-move { max-width: 100%; }
+.dt-move summary {
+  display: list-item;
+  padding-block: var(--acon-space-2);
+  cursor: pointer;
+  color: var(--acon-accent-text);
+  font-size: var(--acon-text-sm);
+  font-weight: 500;
+}
+.dt-move summary:hover { text-decoration: underline; }
+.dev-tracker table { table-layout: fixed; border-spacing: 0; width: 100%; font-size: var(--acon-text-sm); }
+.dev-tracker th, .dev-tracker td { text-align: start; vertical-align: top; padding: var(--acon-space-3); }
+.dev-tracker th { font-weight: 500; }
+.dev-tracker th:first-child { width: 46%; }
+.dev-tracker td { border-top: 1px solid var(--acon-line); }
+@container (max-width: 46rem) {
+  .dt-board { grid-template-columns: minmax(0, 1fr); gap: var(--acon-space-5); }
+  .dt-filters label:first-child { flex-basis: 100%; }
+  .dev-tracker table, .dev-tracker tbody, .dev-tracker td { display: block; }
+  .dev-tracker thead { position: absolute; clip-path: inset(50%); width: 1px; height: 1px; overflow: hidden; }
+  .dev-tracker tr { display: grid; gap: var(--acon-space-1); padding: var(--acon-space-3); }
+  .dev-tracker tr + tr { border-top: 1px solid var(--acon-line); }
+  .dev-tracker td { padding: 0; border: 0; }
+  .dev-tracker td:last-child { display: flex; gap: var(--acon-space-3); align-items: center; flex-wrap: wrap; }
+}
+@media (pointer: coarse) {
+  .dev-tracker .btn, .dev-tracker :is(input, select, summary) { min-height: 44px; }
+}
+.dt-move:not([open]) > div { display: none; }
