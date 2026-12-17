@@ -1092,7 +1092,7 @@ async function runGovernor(ticket) {
           !details.rows.includes("monthly-credit|900|1000|2026-12-25 00:00|8") ||
           !details.rows.includes("claude|2|211,020|50.0%") || !details.rows.includes("console|3|612,420|66.7%") ||
           !details.text.includes("Placement decisions are unknown") ||
-          !details.text.includes("projected exhaustion") || !details.text.includes("more than half unused") ||
+          !details.text.includes("fast-plan (claude, week) is projected to run out") || !details.text.includes("more than half unused") ||
           details.inline || details.wraps || !details.usable ||
           /pace-a|demo-code|demo-chat|example\.invalid|\/home\/example|\/Users\/example|confidential|secret-private-row|fixture attack|123456/.test(details.text)) {
         findings.push({ kind: "governor-fixture", detail: "Fixture did not preserve released readings, privacy, unknown placements or scrollable tables" });

@@ -10,11 +10,14 @@ const CREDIT_WARNING_DAYS = 14;
 const CREDIT_UNUSED_FRACTION = 0.5;
 const EXHAUSTION_LEAD_MS = DAY_MS;
 const READ_TIMEOUT_MS = 10_000;
+// The pretty-printed weekly report has one row per usage group.
+const MAX_OUTPUT_BYTES = { status: 256 * 1024, report: 8 * 1024 * 1024 };
 const MAX_ROWS = 200;
 
 function runAsuite(argv: readonly string[]): Promise<string> {
+  const maxBuffer = argv[1] === "report" ? MAX_OUTPUT_BYTES.report : MAX_OUTPUT_BYTES.status;
   return new Promise((resolve, reject) => {
-    execFile("asuite", argv, { shell: false, timeout: READ_TIMEOUT_MS, killSignal: "SIGKILL", maxBuffer: 256 * 1024, encoding: "utf8" },
+    execFile("asuite", argv, { shell: false, timeout: READ_TIMEOUT_MS, killSignal: "SIGKILL", maxBuffer, encoding: "utf8" },
       (error, stdout) => error ? reject(error) : resolve(stdout));
   });
 }
@@ -66,10 +69,18 @@ function status(data: JsonObject, now: number) {
     return { label: label(field(row, "account")), balance: number(field(row, "balance")), monthlyCap: number(field(row, "cap")),
       expiresAt, daysLeft: expiresAt ? Math.ceil((Date.parse(expiresAt) - now) / DAY_MS) : null };
   });
-  const warnings: { kind: string; label: string | null }[] = [];
+  const warnings: (
+    | { kind: "exhaustion"; label: string | null; tool: string | null; window: string | null }
+    | { kind: "credit"; label: string | null }
+  )[] = [];
+  const warned = new Set<string>();
   for (const account of accounts ?? []) {
     if (account.resetAt && account.projectedExhaustionAt && Date.parse(account.resetAt) - Date.parse(account.projectedExhaustionAt) > EXHAUSTION_LEAD_MS) {
-      warnings.push({ kind: "exhaustion", label: account.label });
+      const { tool, label, window } = account;
+      const key = JSON.stringify([tool, label, window]);
+      if (warned.has(key)) continue;
+      warned.add(key);
+      warnings.push({ kind: "exhaustion", label, tool, window });
     }
   }
   for (const credit of credits ?? []) {

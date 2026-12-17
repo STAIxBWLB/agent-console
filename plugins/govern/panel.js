@@ -20,7 +20,7 @@ export default function governPanel(host) {
     const usage = (row) => [value(row.label), count(row.calls), count(row.tokens), percent(row.aboveContextFraction)];
     const warnings = status.warnings?.map((warning) => ui.notice(
       warning.kind === "credit" ? `${value(warning.label)}: credits expire within 14 days with more than half unused.` :
-        `${value(warning.label)}: projected exhaustion is more than a day before reset.`, "warn")) ?? [];
+        `${value(warning.label)} (${value(warning.tool)}, ${value(warning.window)}) is projected to run out more than a day before reset.`, "warn")) ?? [];
     panel.replaceChildren(
       ui.h("h1", { class: "lead", text: "Usage governor" }),
       ...warnings,

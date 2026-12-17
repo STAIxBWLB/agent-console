@@ -1,4 +1,7 @@
 import { expect, test } from "bun:test";
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { createGovernorPlugin } from "../plugins/govern/plugin.ts";
 import { registerConsoleConformance } from "../src/conformance.ts";
 import { fixtureGovernor, governorFixtureTime } from "./fixtures/govern/plugin.ts";
@@ -24,7 +27,7 @@ test("released asuite captures retain quota windows, zeroes, UTC expiry and seve
           resetAt: "2026-12-20T12:00:00.000Z", projectedExhaustionAt: "2026-12-17T12:00:00.000Z" }),
       ],
       credits: [{ label: "monthly-credit", balance: 900, monthlyCap: 1000, expiresAt: "2026-12-25T00:00:00.000Z", daysLeft: 8 }],
-      warnings: [{ kind: "exhaustion", label: "fast-plan" }, { kind: "credit", label: "monthly-credit" }],
+      warnings: [{ kind: "exhaustion", label: "fast-plan", tool: "claude", window: "week" }, { kind: "credit", label: "monthly-credit" }],
     },
     report: {
       tools: [
@@ -39,6 +42,44 @@ test("released asuite captures retain quota windows, zeroes, UTC expiry and seve
 });
 
 const totals = { input: 4, cache_read: 1, cache_write: 0, output: 7, calls: 1 };
+
+test("the default runner reads a weekly report over 256 KiB but keeps the smaller status limit", () => {
+  const home = mkdtempSync(join(tmpdir(), "acon-govern-"));
+  try {
+    const usage = Array.from({ length: 1000 }, (_, i) => ({
+      tool: "claude", account: `plan-${Math.floor(i / 50)}`, repo: `project-${i % 50}`,
+      bucket: "0–200K", after_200: false, source_ok: true, totals: { ...totals, priced_calls: 0, observed_cost: 0 },
+    }));
+    const aggregate = { calls: 1000, input: 4000, cache_read: 1000, cache_write: 0, output: 7000 };
+    const output = JSON.stringify({ tools: { claude: aggregate }, usage }, null, 2);
+    expect(Buffer.byteLength(output)).toBeGreaterThan(256 * 1024);
+    writeFileSync(join(home, "large.json"), output);
+    // Feed identical bytes to both reads. Isolate PATH so the real execFile limit is exercised without a live ledger.
+    writeFileSync(join(home, "asuite"), '#!/bin/sh\nexec /bin/cat "$HOME/large.json"\n', { mode: 0o700 });
+    const child = Bun.spawnSync([process.execPath, "-e", `
+      import plugin from "./plugins/govern/plugin.ts";
+      const provider = await plugin.open({ home: process.env.HOME, log() {} });
+      console.log(JSON.stringify(await provider.snapshot({ panel: "govern", after: 0 })));
+    `], { cwd: join(import.meta.dir, ".."), env: { HOME: home, PATH: home, AGENT_SUITE_HOME: home } });
+    expect(child.exitCode).toBe(0);
+    const result = JSON.parse(child.stdout.toString());
+    expect(result.report.tools).toEqual([{ label: "claude", calls: 1000, tokens: 12000, aboveContextFraction: 0 }]);
+    expect(result.report.repos).toHaveLength(50);
+    expect(result.status).toEqual({ unknown: "asuite output exceeded the size limit" });
+  } finally { rmSync(home, { recursive: true, force: true }); }
+});
+
+test("exhaustion warnings distinguish tools and windows sharing an account and suppress duplicates", async () => {
+  const row = { tool: "claude", account: "work", window: "week", exhaustion_ms: governorFixtureTime, reset_ms: governorFixtureTime + 2 * 86400000 };
+  const result = await read({ quota: [
+    row, { ...row, tool: "codex" }, { ...row, window: "other" }, { ...row, source: "another-source" },
+  ] }, {});
+  expect(result).toMatchObject({ status: { warnings: [
+    { kind: "exhaustion", label: "work", tool: "claude", window: "week" },
+    { kind: "exhaustion", label: "work", tool: "codex", window: "week" },
+    { kind: "exhaustion", label: "work", tool: "claude", window: "other" },
+  ] } });
+});
 
 test("weekly shares count calls across all buckets before applying the display limit", async () => {
   const small = { tool: "claude", repo: "project", bucket: "0–200K", totals };
