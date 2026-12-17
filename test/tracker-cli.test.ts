@@ -42,17 +42,25 @@ test("tracker refuses options as separate values without changing the board (#18
   expect(cli(home, "add", ref, "--title=--json").item.title).toBe("--json");
   const before = cli(home, "list");
   const other = "https://github.com/sample/alpha/pull/43";
-  refused(home, "--title needs a value", "add", other, "--title", "--json");
-  refused(home, "--title needs a value", "add", other, "--title", "--json", "text", "--help");
-  refused(home, "--repo needs a value", "list", "--repo", "--json");
-  refused(home, "--status needs a value", "list", "--status", "--query", "text");
-  refused(home, "--query needs a value", "list", "--query", "--status=Todo");
+  refused(home, "--title received option --json. Use --title=--json", "add", other, "--title", "--json");
+  refused(home, "--title received option --json", "add", other, "--title", "--json", "text", "--help");
+  refused(home, "--repo received option --json", "list", "--repo", "--json");
+  refused(home, "--status received option --query", "list", "--status", "--query", "text");
+  refused(home, "--query received option --status", "list", "--query", "--status=Todo");
   for (const flag of ["--help", "-h", "--apply", "--ascii", "--color=never"]) {
-    refused(home, "--title needs a value", "add", other, "--title", flag, "text");
+    refused(home, `--title received option ${flag.split("=")[0]}`, "add", other, "--title", flag, "text");
   }
   expect(cli(home, "list")).toEqual(before);
   expect(cli(home, "list", "--query", "--json-like").items).toEqual([]);
   expect(cli(home, "--help").help.command).toBe("tracker");
+});
+
+test("tracker help shows how to pass literal option text (#189)", () => {
+  const result = invoke(scratch(), "--help", "--title");
+  expect(result.exitCode).toBe(0);
+  const help = result.stdout.toString();
+  expect(help).toContain("--title=--json");
+  expect(help).toContain("--query=--json");
 });
 
 test("tracker rejects supplied invalid targets before opening the store in preview or apply (#189)", () => {

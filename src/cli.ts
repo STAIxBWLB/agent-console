@@ -81,7 +81,8 @@ const globalOptions = new Set(["--json", ...GLOBAL_FLAGS.flatMap((flag) => flag.
 export function parse(argv: string[]): { command: string; flags: Set<string>; args: string[]; values: Record<string, string[]> } | { error: string; next: string } {
   const [command = "help", ...all] = argv;
   const refuse = (error: string, next = Object.hasOwn(HELP, command) ? `acon help ${command}` : "acon help") => ({ error, next });
-  const help = Object.hasOwn(HELP, command) && all.some((arg) => arg === "--help" || arg === "-h");
+  const helpIndex = all.findIndex((arg) => arg === "--help" || arg === "-h");
+  const help = Object.hasOwn(HELP, command) && helpIndex >= 0;
   if (!help && ["help", "--help", "-h"].includes(command)) return { command: "help", flags: new Set(), args: all, values: {} };
   if (!help && ["--version", "-v", "version"].includes(command)) return { command: "version", flags: new Set(), args: [], values: {} };
   if (!Object.hasOwn(COMMANDS, command)) return refuse(`unknown command: ${command}`);
@@ -90,14 +91,23 @@ export function parse(argv: string[]): { command: string; flags: Set<string>; ar
   const values: Record<string, string[]> = {};
   const rest: string[] = [];
   for (let i = 0; i < all.length; i += 1) {
+    // A standalone help flag ends parsing. A flag in a value position is checked below.
+    if (i === helpIndex) break;
     const arg = all[i]!;
     const [name, inline] = arg.startsWith("--") && arg.includes("=") ? [arg.slice(0, arg.indexOf("=")), arg.slice(arg.indexOf("=") + 1)] : [arg, undefined];
     if (valued.includes(name)) {
       const value = inline ?? all[++i];
-      if (value === undefined || value === "") return refuse(`${name} needs a value`);
+      if (value === undefined || value === "") {
+        if (help) break;
+        return refuse(`${name} needs a value`);
+      }
       if (inline === undefined) {
         const option = value.split("=", 1)[0]!;
-        if (allowed.includes(option) || valued.includes(option) || globalOptions.has(option)) return refuse(`${name} needs a value`);
+        if (allowed.includes(option) || valued.includes(option) || globalOptions.has(option)) {
+          // Never echo the payload of a misplaced --option=value.
+          const literal = value === option ? option : "value";
+          return refuse(`${name} received option ${option}. Use ${name}=${literal} for a literal value.`);
+        }
       }
       (values[name] ??= []).push(value);
     } else rest.push(arg);
@@ -362,6 +372,8 @@ export async function main(argv: string[]): Promise<number> {
       const labels = allFlags.map((flag) => `${flag.name}${flag.value ? ` <${flag.value.toLowerCase()}>` : ""}`);
       const width = Math.max(...labels.map((label) => label.length));
       for (const [index, flag] of allFlags.entries()) output.line(`  ${labels[index]!.padEnd(width)}  ${flag.description}`);
+      const literals = help.flags.filter((flag) => flag.value === "TEXT").map((flag) => `${flag.name}=--json`);
+      if (literals.length) output.line(`  For literal option text, use --name=value (${literals.join(", ")}).`);
       output.section("Examples"); for (const example of help.examples) output.line(example);
       output.section("Details"); for (const line of help.details) output.line(line);
     } else {
