@@ -197,7 +197,9 @@ export async function refreshItems(urls: readonly string[], run: GhRunner = runG
     let data: Row;
     try { data = await query(run, `query(${variables.join(",")}) { ${selections.join(" ")} }`, args); }
     catch (error) {
-      const missing = error instanceof NotFound ? batch.filter((_, i) => error.aliases.includes(`r${i}`)) : [];
+      // Any alias outside this batch means an unexpected response: keep the generic error.
+      const missing = error instanceof NotFound && error.aliases.every((alias) => Number(alias.slice(1)) < batch.length)
+        ? batch.filter((_, i) => error.aliases.includes(`r${i}`)) : [];
       if (missing.length) gone(missing.map((ref) => ref.url));
       throw error;
     }
