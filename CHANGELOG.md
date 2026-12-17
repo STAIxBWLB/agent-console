@@ -2,6 +2,12 @@
 
 ## [Unreleased]
 
+### Fixed
+
+- `acon tracker refresh` now refreshes the whole board only when the URL is omitted. An empty or invalid URL is rejected before opening the board (#189).
+
+- All commands reject a separate value that names a recognized option. Use `--name=value` to pass a literal, for example `--title=--json` (#189).
+
 ## [0.4.2] - 2026-12-17
 
 ### Added

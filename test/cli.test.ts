@@ -2,7 +2,7 @@ import { Report, ROLE_SGR, SGR_RESET } from "@staix/cli-output";
 import pkg from "../package.json" with { type: "json" };
 import { afterAll, describe, expect, test } from "bun:test";
 import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
-import { launchScript, launchdReceipt } from "../src/cli.ts";
+import { launchScript, launchdReceipt, parse } from "../src/cli.ts";
 import { bearerVerifier, serveConfig } from "../src/serve.ts";
 import { reloadAgent, stableBun } from "../src/setup.ts";
 import { tmpdir } from "node:os";
@@ -24,6 +24,31 @@ async function firstLine(stream: ReadableStream<Uint8Array>): Promise<string> {
 }
 
 describe("acon CLI", () => {
+  test("separate values cannot consume a command option, but literal values still work (#189)", () => {
+    for (const next of ["--read-only", "--origin", "--port=8080", "--json", "--help", "-h"]) {
+      expect(parse(["serve", "--host", next])).toEqual({
+        error: expect.stringContaining(`--host received option ${next.split("=")[0]}`), next: "acon help serve",
+      });
+    }
+    expect(parse(["serve", "--host"])).toEqual({ error: "--host needs a value", next: "acon help serve" });
+    expect(parse(["token", "new", "--file", "--file=private-path"])).toEqual({
+      error: "--file received option --file. Use --file=value for a literal value.", next: "acon help token",
+    });
+    for (const file of ["key", "-key", "--draft", "--title"]) {
+      expect(parse(["token", "new", "--file", file])).toMatchObject({ values: { "--file": [file] } });
+    }
+    expect(parse(["token", "new", "--file=--force"])).toMatchObject({ values: { "--file": ["--force"] } });
+    expect(parse(["serve", "--host", "localhost", "--help"])).toMatchObject({ command: "help", args: ["serve"] });
+  });
+
+  test("explicit help wins over a trailing option with no value (#189)", () => {
+    for (const flag of ["--help", "-h"]) {
+      expect(parse(["serve", flag, "--host"])).toMatchObject({ command: "help", args: ["serve"] });
+      expect(parse(["tracker", flag, "--title"])).toMatchObject({ command: "help", args: ["tracker"] });
+      expect(parse(["tracker", "--title=", flag])).toMatchObject({ command: "help", args: ["tracker"] });
+    }
+  });
+
   test("ui --no-open --json starts without a TTY and serves the shell", async () => {
     const started = performance.now();
     const proc = Bun.spawn(["bun", bin, "ui", "--no-open", "--json"], { env: env(), stdin: "ignore", stdout: "pipe", stderr: "pipe" });
