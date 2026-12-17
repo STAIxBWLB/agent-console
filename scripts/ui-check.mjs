@@ -22,19 +22,21 @@ import { runSpaceFoundation } from "./ui-check-space-foundation.mjs";
 import { runSpaceTeam } from "./ui-check-space-team.mjs";
 import { runFlowCanvas, runSpaceFlow } from "./ui-check-space-flow.mjs";
 import { runSpaceBoard } from "./ui-check-space-board.mjs";
+import { runDevTracker } from "./ui-check-dev-tracker.mjs";
 import { runSpaceTracker } from "./ui-check-space-tracker.mjs";
 import { runStaticCheck } from "./ui-check-static.mjs";
 
 const root = resolve(dirname(fileURLToPath(import.meta.url)), "..");
-const options = { output: resolve("ui-check"), baseline: null, forceOverflow: false, staticOnly: false, shellDefectsOnly: false, governorOnly: false, flowCanvasOnly: false, paletteOnly: false, railIconsOnly: false, spaceMotionOnly: false, spaceViewsOnly: false, queuesOnly: false, loginOnly: false, visualOnly: false, artRoot: null };
+const options = { output: resolve("ui-check"), baseline: null, forceOverflow: false, staticOnly: false, shellDefectsOnly: false, governorOnly: false, devTrackerOnly: false, flowCanvasOnly: false, paletteOnly: false, railIconsOnly: false, spaceMotionOnly: false, spaceViewsOnly: false, queuesOnly: false, loginOnly: false, visualOnly: false, artRoot: null };
 for (let i = 2; i < process.argv.length; i += 1) {
   const arg = process.argv[i];
   if (arg === "--help") {
-    console.log("Usage: node scripts/ui-check.mjs [--output DIR] [--baseline report.json] [--force-overflow] [--shell-defects-only] [--governor-only] [--flow-canvas-only] [--palette-only] [--rail-icons-only] [--space-motion-only] [--space-views-only] [--space-tracker-only] [--queues-only] [--static-only] [--login-only] [--visual-only] [--art-root DIR]\n--login-only runs the bearer /login matrix (#65) only.\n--space-tracker-only runs the Space Tracker matrix (#124) only.\n--space-motion-only runs the single Space motion/regression context instead of the full matrix.\nEnvironment: PLAYWRIGHT_MODULE (absolute package path), PLAYWRIGHT_EXECUTABLE_PATH, BUN_BIN");
+    console.log("Usage: node scripts/ui-check.mjs [--output DIR] [--baseline report.json] [--force-overflow] [--shell-defects-only] [--governor-only] [--dev-tracker-only] [--flow-canvas-only] [--palette-only] [--rail-icons-only] [--space-motion-only] [--space-views-only] [--space-tracker-only] [--queues-only] [--static-only] [--login-only] [--visual-only] [--art-root DIR]\n--login-only runs the bearer /login matrix (#65) only.\n--dev-tracker-only runs the local Dev Tracker board and table matrix (#182) only.\n--space-tracker-only runs the Space Tracker matrix (#124) only.\n--space-motion-only runs the single Space motion/regression context instead of the full matrix.\nEnvironment: PLAYWRIGHT_MODULE (absolute package path), PLAYWRIGHT_EXECUTABLE_PATH, BUN_BIN");
     process.exit(0);
   }
   if (arg === "--static-only") options.staticOnly = true;
   else if (arg === "--shell-defects-only") options.shellDefectsOnly = true;
+  else if (arg === "--dev-tracker-only") options.devTrackerOnly = true;
   else if (arg === "--governor-only") options.governorOnly = true;
   else if (arg === "--flow-canvas-only") options.flowCanvasOnly = true;
   else if (arg === "--palette-only") options.paletteOnly = true;
@@ -51,7 +53,7 @@ for (let i = 2; i < process.argv.length; i += 1) {
   else throw new Error(`Unknown or incomplete argument: ${arg}`);
 }
 
-if ([options.shellDefectsOnly, options.governorOnly, options.flowCanvasOnly, options.paletteOnly, options.railIconsOnly, options.spaceMotionOnly, options.spaceViewsOnly, options.staticOnly, options.loginOnly, options.visualOnly, options.queuesOnly].filter(Boolean).length > 1) throw new Error("Choose only one focused probe mode");
+if ([options.shellDefectsOnly, options.governorOnly, options.devTrackerOnly, options.flowCanvasOnly, options.paletteOnly, options.railIconsOnly, options.spaceMotionOnly, options.spaceViewsOnly, options.staticOnly, options.loginOnly, options.visualOnly, options.queuesOnly].filter(Boolean).length > 1) throw new Error("Choose only one focused probe mode");
 if (options.artRoot && !options.spaceViewsOnly) throw new Error("--art-root requires --space-views-only");
 
 if (options.visualOnly && options.forceOverflow) throw new Error("--force-overflow has no overflow control in --visual-only; remove --force-overflow or choose a probe that checks overflow");
@@ -146,6 +148,7 @@ function fixturePanel(host) {
 function serverSource(home) {
   return `import { startServer } from ${JSON.stringify(pathToFileURL(join(root, "src", "server.ts")).href)};
 import { createDemoPlugin } from ${JSON.stringify(pathToFileURL(join(root, "test", "fixtures", "demo-plugin.ts")).href)};
+import { trackerFixture } from ${JSON.stringify(pathToFileURL(join(root, "scripts", "ui-check-dev-tracker.mjs")).href)};
 import { fixtureGovernor } from ${JSON.stringify(pathToFileURL(join(root, "test", "fixtures", "govern", "plugin.ts")).href)};
 import { loadAssetPacks } from ${JSON.stringify(pathToFileURL(join(root, "src", "assets.ts")).href)};
 import { loadPets } from ${JSON.stringify(pathToFileURL(join(root, "src", "pets.ts")).href)};
@@ -194,6 +197,11 @@ return {tool,file:"ui-check-fixture.json",status:"ready",manifest:plugin.manifes
 async function makeServer(packed) {return startServer({plugins:[await entry("demo"),await entry("echo")],pets,petProblems,assetPacks:packed?assetPacks:[],assetProblems,version:"ui-check",home,pluginsDir:home,log:()=>{},idleMs:15*60*1000});}
 const server = await makeServer(true);
 const fallback = await makeServer(false);
+let tracker;
+async function trackerTicket() {
+  tracker ??= await trackerFixture(join(home, "dev-tracker"));
+  emit(tracker);
+}
 let governor;
 async function governorTicket() {
   if (!governor) {
@@ -207,8 +215,8 @@ async function governorTicket() {
 const emit = (source=server) => console.log(JSON.stringify({url:source.issue(),origin:source.origin}));
 emit();
 let input="";
-process.stdin.on("data",(chunk)=>{input+=chunk.toString();let end;while((end=input.indexOf("\\n"))>=0){const line=input.slice(0,end);input=input.slice(end+1);if(line==="ticket")emit();else if(line==="fallback")emit(fallback);else if(line==="governor")void governorTicket();}});
-for (const signal of ["SIGTERM","SIGINT"]) process.on(signal,()=>{void Promise.all([server.stop(),fallback.stop(),governor?.stop()]).finally(()=>process.exit(0));});`;
+process.stdin.on("data",(chunk)=>{input+=chunk.toString();let end;while((end=input.indexOf("\\n"))>=0){const line=input.slice(0,end);input=input.slice(end+1);if(line==="ticket")emit();else if(line==="fallback")emit(fallback);else if(line==="governor")void governorTicket();else if(line==="tracker")void trackerTicket();}});
+for (const signal of ["SIGTERM","SIGINT"]) process.on(signal,()=>{void Promise.all([server.stop(),fallback.stop(),governor?.stop(),tracker?.stop()]).finally(()=>process.exit(0));});`;
 }
 
 let child;
@@ -235,7 +243,7 @@ async function cleanup() {
 for (const signal of ["SIGINT", "SIGTERM"]) process.once(signal, () => { void cleanup().finally(() => process.exit(signal === "SIGINT" ? 130 : 143)); });
 
 const report = {
-  schema: 1, mode: options.staticOnly ? "static-only" : options.loginOnly ? "login-only" : options.spaceMotionOnly ? "space-motion-only" : options.queuesOnly ? "queues-only" : "full", startedAt: new Date().toISOString(), matrix: { widths: [375, 768, 1024, 1440], themes: ["light", "dark"], textPercent: [100, 200] },
+  schema: 1, mode: options.devTrackerOnly ? "dev-tracker-only" : options.staticOnly ? "static-only" : options.loginOnly ? "login-only" : options.spaceMotionOnly ? "space-motion-only" : options.queuesOnly ? "queues-only" : "full", startedAt: new Date().toISOString(), matrix: { widths: [375, 768, 1024, 1440], themes: ["light", "dark"], textPercent: [100, 200] },
   supplementalMatrix: { widths: [320], themes: ["light", "dark"], textPercent: [100], view: "space-fallback" },
   miniPopout: { width: 320, height: 440, themes: ["light", "dark"], textPercent: [100, 200] }, miniFallback: { width: 375, theme: "light", textPercent: 100, pet: "off", pack: false },
   forceOverflow: options.forceOverflow, baseline: options.baseline, captures: [], findings: [], spaceChecks: [], workerChecks: [],
@@ -261,7 +269,7 @@ async function startFixture(env) {
   });
   const first = await next();
   let initial = first;
-  return async (fallback = false) => { if (initial && !fallback) { const value = initial; initial = null; return value; } child.stdin.write(fallback === "governor" ? "governor\n" : fallback ? "fallback\n" : "ticket\n"); return next(); };
+  return async (fallback = false) => { if (initial && !fallback) { const value = initial; initial = null; return value; } child.stdin.write((fallback === "tracker" || fallback === "governor" ? fallback : fallback ? "fallback" : "ticket") + "\n"); return next(); };
 }
 
 async function settle(page) {
@@ -526,7 +534,7 @@ async function runMini(ticket, scenario, view, height, withPet) {
   }
 }
 
-async function capture(page, scenario, view, extra = []) {
+async function capture(page, scenario, view, extra = [], caret = "hide") {
   await settle(page);
   const metrics = await page.evaluate(measurePage);
   const key = `${scenario.width}-${scenario.theme}-${scenario.textPercent}-${view}`;
@@ -541,7 +549,7 @@ async function capture(page, scenario, view, extra = []) {
       if (typeof old === "number" && Math.abs(size - old) > 1) findings.push({ kind: "font-size-change", detail: `${selector}: ${old}px to ${size}px (allowed delta 1px)` });
     }
   }
-  await page.screenshot({ path: join(options.output, screenshot), fullPage: true });
+  await page.screenshot({ path: join(options.output, screenshot), fullPage: true, caret });
   report.captures.push(entry);
   report.findings.push(...findings.map((finding) => ({ capture: key, ...finding })));
 }
@@ -2158,7 +2166,7 @@ try {
   process.env.TMPDIR = env.TMPDIR;
   browser = await chromium.launch({ headless: true, env, ...(process.env.PLAYWRIGHT_EXECUTABLE_PATH ? { executablePath: process.env.PLAYWRIGHT_EXECUTABLE_PATH } : {}) });
   report.browserVersion = browser.version();
-  const focused = options.shellDefectsOnly || options.governorOnly || options.flowCanvasOnly || options.paletteOnly || options.railIconsOnly || options.staticOnly || options.spaceMotionOnly || options.spaceViewsOnly || options.spaceTrackerOnly || options.loginOnly || options.visualOnly || options.queuesOnly;
+  const focused = options.shellDefectsOnly || options.governorOnly || options.devTrackerOnly || options.flowCanvasOnly || options.paletteOnly || options.railIconsOnly || options.staticOnly || options.spaceMotionOnly || options.spaceViewsOnly || options.spaceTrackerOnly || options.loginOnly || options.visualOnly || options.queuesOnly;
   if (!focused) {
     await runPanelWorker(ticket);
     for (const width of report.matrix.widths) for (const theme of report.matrix.themes) for (const textPercent of report.matrix.textPercent) await runScenario(ticket, { width, theme, textPercent });
@@ -2168,6 +2176,7 @@ try {
     await runMini(ticket, { width: 375, theme: "light", textPercent: 100 }, "mini-fallback", 1000, false);
   }
   if (!focused || options.governorOnly) await runGovernor(ticket);
+  if (!focused || options.devTrackerOnly) await runDevTracker({ browser, ticket, report, capture, forceOverflow: options.forceOverflow });
   if (!focused || options.paletteOnly) await runPaletteChecks(ticket);
   if (!focused || options.railIconsOnly) await runRailIcons(ticket);
   if (!focused || options.shellDefectsOnly) await runShellDefects(ticket);

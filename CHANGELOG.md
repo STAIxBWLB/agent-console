@@ -4,6 +4,8 @@
 
 ### Added
 
+- Track issues and pull requests across repositories with `acon tracker` and the opt-in Dev Tracker board and table. Preview a one-time GitHub user project import, move items locally and refresh GitHub metadata without writing back (#182).
+
 - Ship an opt-in, read-only Usage governor plugin for account pace, credit expiry, weekly use, and placement decisions. Missing sources remain unknown (#176).
 
 ## [0.4.1] - 2026-12-05
