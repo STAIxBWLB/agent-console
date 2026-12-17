@@ -2,19 +2,21 @@
   "schemaVersion": 1,
   "documents": {
     "CHANGELOG.md": {
-      "verifiedAgainst": "2b6d466d44b414ec01689b34633bb1fb2cab039f",
-      "paths": [
-        "src/",
-        "shell/",
-        "bin/"
-      ]
-    },
-    "README.md": {
-      "verifiedAgainst": "2b6d466d44b414ec01689b34633bb1fb2cab039f",
+      "verifiedAgainst": "d79ca3b8d44bf36e041d5f070ab3ff4421058346",
       "paths": [
         "src/",
         "shell/",
         "bin/",
+        "plugins/"
+      ]
+    },
+    "README.md": {
+      "verifiedAgainst": "d79ca3b8d44bf36e041d5f070ab3ff4421058346",
+      "paths": [
+        "src/",
+        "shell/",
+        "bin/",
+        "plugins/",
         "Dockerfile",
         "test/fixtures/",
         "scripts/install-release.ts",
