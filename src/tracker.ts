@@ -186,7 +186,8 @@ export class TrackerStore {
       for (const [i, old] of previous.entries()) {
         const next = source(sources[i]!);
         if (next.url !== old.url || !next.state) throw incomplete;
-        if (this.get(old.url)?.revision !== old.revision) {
+        // Compare the whole row: remove and re-add restarts the revision at 1.
+        if (JSON.stringify(this.get(old.url)) !== JSON.stringify(old)) {
           throw new TrackerError("The board changed during refresh. Preview again before applying.");
         }
         if (JSON.stringify(source(old)) === JSON.stringify(next)) continue;

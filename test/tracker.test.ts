@@ -77,6 +77,13 @@ test("refresh previews transitions, preserves deliberate differences and detects
   expect(refs.map((u) => b.get(u)?.status)).toEqual(["Done", "Todo", "Done", "Done"]);
   expect(b.get(url + "4")?.title).toBe("Unrelated");
   expect(() => a.refresh(current, [], true)).toThrow();
+  // Removed and re-added during the GitHub read: same URL, revision 1 again, different row.
+  const [first] = a.list().filter((item) => item.url === url + "4");
+  b.remove(url + "4", true);
+  b.importItems([{ ...manualItem(url + "4", "Unrelated"), status: "In Progress" }]);
+  expect(b.get(url + "4")?.revision).toBe(first!.revision);
+  expect(() => a.refresh([first!], [{ ...first!, state: "OPEN" }], true)).toThrow(/changed/);
+  expect(b.get(url + "4")?.status).toBe("In Progress");
   a.close();
   b.close();
 });
