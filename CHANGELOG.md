@@ -2,6 +2,8 @@
 
 ## [Unreleased]
 
+## [0.4.3] - 2026-12-17
+
 ### Fixed
 
 - `acon tracker refresh` now refreshes the whole board only when the URL is omitted. An empty or invalid URL is rejected before opening the board (#189).
