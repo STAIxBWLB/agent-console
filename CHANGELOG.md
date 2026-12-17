@@ -2,11 +2,17 @@
 
 ## [Unreleased]
 
+## [0.4.2] - 2026-12-17
+
 ### Added
 
 - Track issues and pull requests across repositories with `acon tracker` and the opt-in Dev Tracker board and table. Preview a one-time GitHub user project import, move items locally and refresh GitHub metadata without writing back (#182). Refresh names references GitHub no longer resolves, and `acon tracker remove URL` drops one from the local board (#184).
 
 - Ship an opt-in, read-only Usage governor plugin for account pace, credit expiry, weekly use, and placement decisions. Missing sources remain unknown (#176).
+
+### Fixed
+
+- Give each Overview flow bundle its own gutter track so bundles between different lane pairs no longer overlap (#177).
 
 ## [0.4.1] - 2026-12-05
 
