@@ -76,26 +76,33 @@ let output = createOutput();
 export const COMMANDS: Record<string, string[]> = Object.fromEntries(Object.entries(HELP).map(([name, entry]) => [name, entry.flags.filter((f) => !f.value).map((f) => f.name)]));
 export const VALUED: Record<string, string[]> = Object.fromEntries(Object.entries(HELP).map(([name, entry]) => [name, entry.flags.filter((f) => f.value).map((f) => f.name)]));
 const SUBCOMMANDS: Record<string, string> = { token: "new", setup: "launchd" };
+const globalOptions = new Set(["--json", ...GLOBAL_FLAGS.flatMap((flag) => flag.name.split(", "))]);
 
 export function parse(argv: string[]): { command: string; flags: Set<string>; args: string[]; values: Record<string, string[]> } | { error: string; next: string } {
   const [command = "help", ...all] = argv;
   const refuse = (error: string, next = Object.hasOwn(HELP, command) ? `acon help ${command}` : "acon help") => ({ error, next });
-  if (Object.hasOwn(HELP, command) && all.some((arg) => arg === "--help" || arg === "-h")) return { command: "help", flags: new Set(), args: [command], values: {} };
-  if (["help", "--help", "-h"].includes(command)) return { command: "help", flags: new Set(), args: all, values: {} };
-  if (["--version", "-v", "version"].includes(command)) return { command: "version", flags: new Set(), args: [], values: {} };
-  const allowed = COMMANDS[command];
-  if (!allowed) return refuse(`unknown command: ${command}`);
+  const help = Object.hasOwn(HELP, command) && all.some((arg) => arg === "--help" || arg === "-h");
+  if (!help && ["help", "--help", "-h"].includes(command)) return { command: "help", flags: new Set(), args: all, values: {} };
+  if (!help && ["--version", "-v", "version"].includes(command)) return { command: "version", flags: new Set(), args: [], values: {} };
+  if (!Object.hasOwn(COMMANDS, command)) return refuse(`unknown command: ${command}`);
+  const allowed = COMMANDS[command]!;
+  const valued = VALUED[command]!;
   const values: Record<string, string[]> = {};
   const rest: string[] = [];
   for (let i = 0; i < all.length; i += 1) {
     const arg = all[i]!;
     const [name, inline] = arg.startsWith("--") && arg.includes("=") ? [arg.slice(0, arg.indexOf("=")), arg.slice(arg.indexOf("=") + 1)] : [arg, undefined];
-    if (VALUED[command]?.includes(name)) {
+    if (valued.includes(name)) {
       const value = inline ?? all[++i];
       if (value === undefined || value === "") return refuse(`${name} needs a value`);
+      if (inline === undefined) {
+        const option = value.split("=", 1)[0]!;
+        if (allowed.includes(option) || valued.includes(option) || globalOptions.has(option)) return refuse(`${name} needs a value`);
+      }
       (values[name] ??= []).push(value);
     } else rest.push(arg);
   }
+  if (help) return { command: "help", flags: new Set(), args: [command], values: {} };
   for (const name of ["--host", "--port", "--file", "--label", "--nodes", "--out"]) if ((values[name]?.length ?? 0) > 1) return refuse(`${name} may be given once`);
   const sub = SUBCOMMANDS[command];
   if (sub && rest[0] !== sub) return refuse(`${command} takes the subcommand ${sub}`, `acon help ${command}`);
@@ -307,7 +314,7 @@ function principalCommand(home: string, args: string[], flags: Set<string>): num
 export async function main(argv: string[]): Promise<number> {
   output = createOutput({ json: argv.includes("--json") });
   const filtered: string[] = [];
-  let color: string | undefined; let ascii = false; let jsonFlag = false;
+  let color: string | undefined; let ascii = false;
   for (let i = 0; i < argv.length; i++) {
     const arg = argv[i]!;
     if (arg === "--ascii") { ascii = true; continue; }
@@ -318,12 +325,15 @@ export async function main(argv: string[]): Promise<number> {
       continue;
     }
     filtered.push(arg);
+    // Keep a separate value with its option so parse can diagnose a misplaced global flag.
+    const command = filtered[0]!;
+    if (Object.hasOwn(VALUED, command) && VALUED[command]!.includes(arg) && i + 1 < argv.length) filtered.push(argv[++i]!);
   }
   const commandName = filtered.find((arg) => arg !== "--json") ?? "help";
-  if ((["help", "--help", "-h", "version", "--version", "-v"].includes(commandName) || filtered.includes("--help") || filtered.includes("-h")) && filtered.includes("--json")) {
-    jsonFlag = true;
-    filtered.splice(filtered.indexOf("--json"), 1);
-  }
+  const helpOrVersion = ["help", "--help", "-h", "version", "--version", "-v"].includes(commandName);
+  const jsonFlag = filtered.includes("--json") && (helpOrVersion || filtered.includes("--help") || filtered.includes("-h"));
+  // For command-specific help, leave --json in place until parse has checked value positions.
+  if (jsonFlag && (helpOrVersion || filtered[0] === "--json")) filtered.splice(filtered.indexOf("--json"), 1);
   output = createOutput({ color, ascii, json: jsonFlag || filtered.includes("--json") });
   const parsed = parse(filtered);
   if ("error" in parsed) {

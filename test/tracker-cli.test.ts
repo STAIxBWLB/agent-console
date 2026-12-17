@@ -43,6 +43,7 @@ test("tracker refuses options as separate values without changing the board (#18
   const before = cli(home, "list");
   const other = "https://github.com/sample/alpha/pull/43";
   refused(home, "--title needs a value", "add", other, "--title", "--json");
+  refused(home, "--title needs a value", "add", other, "--title", "--json", "text", "--help");
   refused(home, "--repo needs a value", "list", "--repo", "--json");
   refused(home, "--status needs a value", "list", "--status", "--query", "text");
   refused(home, "--query needs a value", "list", "--query", "--status=Todo");

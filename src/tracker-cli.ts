@@ -21,6 +21,15 @@ export function trackerUsage(args: string[], flags: Set<string>, values: Values)
   if (!verb || !Object.hasOwn(verbs, verb)) return "tracker takes setup, list, add, move, remove, import or refresh";
   const rule: { count: number[]; options: string[] } = verbs[verb as keyof typeof verbs];
   if (!rule.count.includes(args.length)) return "wrong number of arguments for tracker " + verb;
+  if (verb === "import") {
+    if (!args[1]) return "tracker import needs a project as OWNER/NUMBER";
+  } else if (args[1] !== undefined) {
+    try { parseTrackerUrl(args[1]); }
+    catch (error) {
+      if (error instanceof TrackerError) return error.message;
+      throw error;
+    }
+  }
   for (const name of [...flags, ...Object.keys(values)]) {
     if (name !== "--json" && !rule.options.includes(name)) return name + " is unavailable for tracker " + verb;
     if ((values[name]?.length ?? 0) > 1) return name + " may be given once";
@@ -86,6 +95,8 @@ export async function trackerCommand(home: string, args: string[], flags: Set<st
         message: (apply ? "Imported" : "Preview only, would add") + " " + result.added + " items. " + result.existing + " already tracked, " + archived + " archived." };
     } finally { store.close(); }
   }
+  const bulk = verb === "refresh" && target === undefined;
+  const reference = verb === "list" || bulk ? undefined : parseTrackerUrl(target);
   const store = new TrackerStore(home, verb === "list" || ((verb === "refresh" || verb === "remove") && !apply));
   try {
     if (verb === "list") {
@@ -94,7 +105,7 @@ export async function trackerCommand(home: string, args: string[], flags: Set<st
       return { total: all.length, items, message: items.length + " of " + all.length + " items" };
     }
     if (verb === "refresh") {
-      const previous = target ? [store.get(parseTrackerUrl(target).url)] : store.list();
+      const previous = reference === undefined ? store.list() : [store.get(reference.url)];
       const selected = previous.filter((row): row is TrackerItem => row !== null);
       if (selected.length !== previous.length) throw new TrackerError("Item is missing. Run acon tracker add first.");
       const sources = await refreshItems(selected.map((item) => item.url), run);
@@ -102,7 +113,7 @@ export async function trackerCommand(home: string, args: string[], flags: Set<st
       return { applied: apply, total: selected.length, ...result,
         message: (apply ? "Refreshed" : "Preview only, would update") + " " + result.updated + " of " + selected.length + " items. Status changes " + result.moved + "." };
     }
-    const { url } = parseTrackerUrl(target);
+    const { url } = reference!;
     if (verb === "remove") {
       const item = store.remove(url, apply);
       return { applied: apply, item, message: (apply ? "Removed " : "Preview only, would remove ") + item.url +

@@ -2,6 +2,10 @@
 
 ## [Unreleased]
 
+### Fixed
+
+- `acon tracker refresh` now refreshes the whole board only when the URL is omitted. An empty or invalid URL is rejected before opening the board. Options such as `--json` can no longer become an accidental title or filter. Use `--title=--json` for a literal title (#189).
+
 ## [0.4.2] - 2026-12-17
 
 ### Added
