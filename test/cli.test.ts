@@ -2,7 +2,7 @@ import { Report, ROLE_SGR, SGR_RESET } from "@staix/cli-output";
 import pkg from "../package.json" with { type: "json" };
 import { afterAll, describe, expect, test } from "bun:test";
 import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
-import { launchScript, launchdReceipt } from "../src/cli.ts";
+import { launchScript, launchdReceipt, parse } from "../src/cli.ts";
 import { bearerVerifier, serveConfig } from "../src/serve.ts";
 import { reloadAgent, stableBun } from "../src/setup.ts";
 import { tmpdir } from "node:os";
@@ -24,6 +24,17 @@ async function firstLine(stream: ReadableStream<Uint8Array>): Promise<string> {
 }
 
 describe("acon CLI", () => {
+  test("separate values cannot consume a command option, but literal values still work (#189)", () => {
+    for (const next of ["--read-only", "--origin", "--port=8080", "--json", "--help", "-h"]) {
+      expect(parse(["serve", "--host", next])).toEqual({ error: "--host needs a value", next: "acon help serve" });
+    }
+    for (const file of ["key", "-key", "--draft", "--title"]) {
+      expect(parse(["token", "new", "--file", file])).toMatchObject({ values: { "--file": [file] } });
+    }
+    expect(parse(["token", "new", "--file=--force"])).toMatchObject({ values: { "--file": ["--force"] } });
+    expect(parse(["serve", "--host", "localhost", "--help"])).toMatchObject({ command: "help", args: ["serve"] });
+  });
+
   test("ui --no-open --json starts without a TTY and serves the shell", async () => {
     const started = performance.now();
     const proc = Bun.spawn(["bun", bin, "ui", "--no-open", "--json"], { env: env(), stdin: "ignore", stdout: "pipe", stderr: "pipe" });

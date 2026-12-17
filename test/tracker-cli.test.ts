@@ -15,16 +15,71 @@ function scratch() {
   homes.push(home);
   return home;
 }
-function cli(home: string, ...args: string[]) {
+function invoke(home: string, ...args: string[]) {
   // No gh, no external home and no credential helpers in offline CLI tests.
-  const result = Bun.spawnSync([process.execPath, bin, "tracker", ...args, "--json"], {
+  return Bun.spawnSync([process.execPath, bin, "tracker", ...args], {
     env: { HOME: home, AGENTHUB_HOME: home, PATH: home }, stdout: "pipe", stderr: "pipe",
   });
+}
+function cli(home: string, ...args: string[]) {
+  const result = invoke(home, ...args, "--json");
   expect(result.stderr.toString()).toBe("");
   expect(result.exitCode).toBe(0);
   return JSON.parse(result.stdout.toString());
 }
 afterEach(() => { for (const home of homes.splice(0)) rmSync(home, { recursive: true, force: true }); });
+
+function refused(home: string, cause: string, ...args: string[]) {
+  const result = invoke(home, ...args);
+  expect(result.exitCode).toBe(2);
+  expect(result.stdout.toString()).toBe("");
+  expect(result.stderr.toString()).toContain(cause);
+  expect(result.stderr.toString()).toContain("acon help tracker");
+}
+
+test("tracker refuses options as separate values without changing the board (#189)", () => {
+  const home = scratch();
+  expect(cli(home, "add", ref, "--title=--json").item.title).toBe("--json");
+  const before = cli(home, "list");
+  const other = "https://github.com/sample/alpha/pull/43";
+  refused(home, "--title needs a value", "add", other, "--title", "--json");
+  refused(home, "--repo needs a value", "list", "--repo", "--json");
+  refused(home, "--status needs a value", "list", "--status", "--query", "text");
+  refused(home, "--query needs a value", "list", "--query", "--status=Todo");
+  for (const flag of ["--help", "-h", "--apply", "--ascii", "--color=never"]) {
+    refused(home, "--title needs a value", "add", other, "--title", flag, "text");
+  }
+  expect(cli(home, "list")).toEqual(before);
+  expect(cli(home, "list", "--query", "--json-like").items).toEqual([]);
+  expect(cli(home, "--help").help.command).toBe("tracker");
+});
+
+test("tracker rejects supplied invalid targets before opening the store in preview or apply (#189)", () => {
+  const home = scratch();
+  expect(cli(home, "refresh")).toMatchObject({ applied: false, total: 0 });
+  writeFileSync(join(home, "console"), "store must not open");
+  for (const url of ["", "not-a-url"]) {
+    refused(home, "Invalid reference", "refresh", url);
+    refused(home, "Invalid reference", "refresh", url, "--apply");
+    for (const args of [["add", url], ["remove", url, "--apply"], ["move", url, "Todo"]]) {
+      expect(parse(["tracker", ...args])).toMatchObject({ error: expect.stringContaining("Invalid reference"), next: "acon help tracker" });
+    }
+  }
+  expect(parse(["tracker", "import", ""])).toMatchObject({ error: expect.any(String), next: "acon help tracker" });
+});
+
+test("direct tracker refresh cannot broaden an empty target to the whole board (#189)", async () => {
+  const home = scratch();
+  cli(home, "add", ref, "--title", "Local item");
+  const before = cli(home, "list");
+  let calls = 0;
+  for (const flags of [new Set<string>(), new Set(["--apply"])]) {
+    await expect(trackerCommand(home, ["refresh", ""], flags, {}, async () => { calls++; return "null"; }))
+      .rejects.toThrow("Invalid reference");
+  }
+  expect(calls).toBe(0);
+  expect(cli(home, "list")).toEqual(before);
+});
 
 test("tracker input rejects ambiguous or misplaced options", () => {
   for (const args of [[], ["drop"], ["setup", ref], ["add"], ["list", "--apply"], ["move", ref, "Review"],
