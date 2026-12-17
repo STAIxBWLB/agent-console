@@ -386,7 +386,9 @@ The package includes the read-only Usage governor panel at `plugins/govern/plugi
 { "api": 1, "tool": "govern", "module": "/abs/path/to/agent-console/plugins/govern/plugin.ts", "sha256": "<sha256 of plugin.ts>" }
 ```
 
-The console process must be able to run `asuite` on its PATH. Usage reads governor status and reports independently, displays a cause when either is unavailable, and shows two warnings for early exhaustion and soon-expiring credits. The adapter is fixture-only for now: it does not yet match the released Agent Suite governor CLI (`govern report` takes `--format json` and reports different fields), so with a released `asuite` the report readings show as unavailable (#188). The panel exposes no actions or commands.
+The console process needs `asuite` on its PATH. Usage reads `asuite govern status --json` and `asuite govern report --format json` independently. If either command fails, the panel explains why and still shows the other result. It exposes no actions or commands.
+
+Account pace shows each quota window. A warning appears when projected exhaustion precedes reset by more than a day or credits expire within 14 days with more than half the monthly cap unused. Weekly totals cover the past seven days. Tokens include uncached input, cache reads, cache writes and output. The context column shows the share of calls above 200,000 context tokens, calculated from the report's buckets. Stored calls from unavailable sources remain in totals and trigger a notice. Missing readings, including placement decisions absent from the report, appear as unknown.
 
 Versions and upgrades (#26):
 - API range: `"apiMin"` and `"apiMax"` (in the registration file and in the manifest) declare the console apis a plugin works with; `"api"` alone means that one api. This console speaks api 1. A plugin whose range does not overlap is listed as invalid with the ranges named.

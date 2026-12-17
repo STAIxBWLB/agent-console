@@ -8,6 +8,8 @@
 
 - All commands reject a separate value that names a recognized option. Use `--name=value` to pass a literal, for example `--title=--json` (#189).
 
+- The Usage panel now reads quota windows, credit expiry and weekly tool and repository totals from the released Agent Suite governor CLI. Placement decisions remain unknown because the report omits them (#188).
+
 ## [0.4.2] - 2026-12-17
 
 ### Added

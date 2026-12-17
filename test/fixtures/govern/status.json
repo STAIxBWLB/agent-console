@@ -1,14 +1,65 @@
 {
-  "accounts": [
-    {"label":"fast-plan","pace":1.4,"usedFraction":0.7,"resetAt":"2026-12-13T00:00:00Z","projectedExhaustionAt":"2026-12-10T00:00:00Z"},
-    {"label":"available-plan","pace":0,"usedFraction":0,"resetAt":"2026-12-13T00:00:00Z"},
-    {"label":"secret-private-row","private":true,"pace":1},
-    {"label":"person@example.invalid","usedFraction":0.5,"home":"/home/example"},
-    {"label":"/Users/example","pace":0.2}
+  "sources": [
+    {
+      "label": "pace-a",
+      "kind": "claude-quota",
+      "state": "ok",
+      "cause": null
+    },
+    {
+      "label": "pace-b",
+      "kind": "claude-quota",
+      "state": "ok",
+      "cause": null
+    },
+    {
+      "label": "demo-chat",
+      "kind": "claude-transcript",
+      "state": "ok",
+      "cause": null
+    },
+    {
+      "label": "demo-code",
+      "kind": "codex-rollout",
+      "state": "ok",
+      "cause": null
+    },
+    {
+      "label": "pool",
+      "kind": "credits",
+      "state": "ok",
+      "cause": null
+    }
+  ],
+  "quota": [
+    {
+      "tool": "claude",
+      "account": "available-plan",
+      "source": "pace-b",
+      "window": "week",
+      "used": 0.0,
+      "reset_ms": 1797768000000,
+      "pace": 0.0,
+      "exhaustion_ms": null
+    },
+    {
+      "tool": "claude",
+      "account": "fast-plan",
+      "source": "pace-a",
+      "window": "week",
+      "used": 0.875,
+      "reset_ms": 1797768000000,
+      "pace": 1.75,
+      "exhaustion_ms": 1797508800000
+    }
   ],
   "credits": [
-    {"label":"monthly-credit","balance":900,"monthlyCap":1000,"expiresAt":"2026-12-14T00:00:00Z"},
-    {"label":"unknown-credit","balance":{"value":123456,"private":true},"monthlyCap":100,"privateFields":["monthlyCap"]}
+    {
+      "account": "monthly-credit",
+      "balance": 900.0,
+      "cap": 1000.0,
+      "expires_ms": 1798156800000
+    }
   ],
-  "internal": {"email":"fixture@example.invalid","raw":"<script>private fixture</script>"}
+  "health": []
 }
