@@ -6,13 +6,13 @@
 
 ### Added
 
-- Track issues and pull requests across repositories with `acon tracker` and the opt-in Dev Tracker board and table. Preview a one-time GitHub user project import, move items locally and refresh GitHub metadata without writing back (#182). Refresh names references GitHub no longer resolves, and `acon tracker remove URL` drops one from the local board (#184).
+- Track issues and pull requests across repositories with `acon tracker` and the opt-in Dev Tracker board and table. Preview a one-time GitHub user project import, move items locally and refresh GitHub metadata without writing back (#182). Refresh names references GitHub no longer resolves. `acon tracker remove URL` previews dropping one from the local board, and `--apply` removes it (#184).
 
-- Ship an opt-in, read-only Usage governor plugin for account pace, credit expiry, weekly use, and placement decisions. Missing sources remain unknown (#176).
+- Ship an opt-in, read-only Usage governor plugin for account pace, credit expiry, weekly use, and placement decisions. Missing sources remain unknown (#176). Fixture-only in this release: the adapter does not yet match the released Agent Suite governor CLI, so with a released `asuite` the report readings stay unavailable (#188).
 
 ### Fixed
 
-- Give each Overview flow bundle its own gutter track so bundles between different lane pairs no longer overlap (#177).
+- Give each Overview flow bundle its own gutter track so bundles between different lane pairs no longer share one track (#177).
 
 ## [0.4.1] - 2026-12-05
 

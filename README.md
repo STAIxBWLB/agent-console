@@ -386,7 +386,7 @@ The package includes the read-only Usage governor panel at `plugins/govern/plugi
 { "api": 1, "tool": "govern", "module": "/abs/path/to/agent-console/plugins/govern/plugin.ts", "sha256": "<sha256 of plugin.ts>" }
 ```
 
-The console process must be able to run `asuite` on its PATH. Usage reads governor status and reports independently, displays a cause when either is unavailable, and shows two warnings for early exhaustion and soon-expiring credits. The input shape is fixture-backed pending the agent-suite governor release. The panel exposes no actions or commands.
+The console process must be able to run `asuite` on its PATH. Usage reads governor status and reports independently, displays a cause when either is unavailable, and shows two warnings for early exhaustion and soon-expiring credits. The adapter is fixture-only for now: it does not yet match the released Agent Suite governor CLI (`govern report` takes `--format json` and reports different fields), so with a released `asuite` the report readings show as unavailable (#188). The panel exposes no actions or commands.
 
 Versions and upgrades (#26):
 - API range: `"apiMin"` and `"apiMax"` (in the registration file and in the manifest) declare the console apis a plugin works with; `"api"` alone means that one api. This console speaks api 1. A plugin whose range does not overlap is listed as invalid with the ranges named.
