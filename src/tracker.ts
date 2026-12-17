@@ -166,6 +166,17 @@ export class TrackerStore {
     return apply ? transaction.immediate() : transaction();
   }
 
+  // Local only: GitHub is never changed.
+  remove(url: string, apply: boolean): TrackerItem {
+    const transaction = this.db.transaction(() => {
+      const item = this.get(url);
+      if (!item) throw new TrackerError("Item is missing. Check the URL with acon tracker list.");
+      if (apply) this.db.query("DELETE FROM items WHERE url = ?").run(url);
+      return item;
+    });
+    return apply ? transaction.immediate() : transaction();
+  }
+
   refresh(previous: TrackerItem[], sources: TrackerSource[], apply: boolean) {
     const transaction = this.db.transaction(() => {
       const incomplete = new TrackerError("Incomplete refresh. Check access to all selected references and retry.");
