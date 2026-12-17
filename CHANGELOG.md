@@ -8,13 +8,15 @@
 
 - All commands reject a separate value that names a recognized option. Use `--name=value` to pass a literal, for example `--title=--json` (#189).
 
+- The Usage panel now reads quota windows, credit expiry and weekly tool and repository totals from the released Agent Suite governor CLI. Placement decisions remain unknown because the report omits them (#188).
+
 ## [0.4.2] - 2026-12-17
 
 ### Added
 
 - Track issues and pull requests across repositories with `acon tracker` and the opt-in Dev Tracker board and table. Preview a one-time GitHub user project import, move items locally and refresh GitHub metadata without writing back (#182). Refresh names references GitHub no longer resolves. `acon tracker remove URL` previews dropping one from the local board, and `--apply` removes it (#184).
 
-- Ship an opt-in, read-only Usage governor plugin for account pace, credit expiry, weekly use, and placement decisions. Missing sources remain unknown (#176). Fixture-only in this release: the adapter does not yet match the released Agent Suite governor CLI, so with a released `asuite` the report readings stay unavailable (#188).
+- Ship an opt-in, read-only Usage governor plugin for account pace, credit expiry and weekly use. Missing sources remain unknown (#176).
 
 ### Fixed
 

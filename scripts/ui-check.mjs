@@ -243,7 +243,7 @@ async function cleanup() {
 for (const signal of ["SIGINT", "SIGTERM"]) process.once(signal, () => { void cleanup().finally(() => process.exit(signal === "SIGINT" ? 130 : 143)); });
 
 const report = {
-  schema: 1, mode: options.devTrackerOnly ? "dev-tracker-only" : options.staticOnly ? "static-only" : options.loginOnly ? "login-only" : options.spaceMotionOnly ? "space-motion-only" : options.queuesOnly ? "queues-only" : "full", startedAt: new Date().toISOString(), matrix: { widths: [375, 768, 1024, 1440], themes: ["light", "dark"], textPercent: [100, 200] },
+  schema: 1, mode: options.governorOnly ? "governor-only" : options.devTrackerOnly ? "dev-tracker-only" : options.staticOnly ? "static-only" : options.loginOnly ? "login-only" : options.spaceMotionOnly ? "space-motion-only" : options.queuesOnly ? "queues-only" : "full", startedAt: new Date().toISOString(), matrix: { widths: [375, 768, 1024, 1440], themes: ["light", "dark"], textPercent: [100, 200] },
   supplementalMatrix: { widths: [320], themes: ["light", "dark"], textPercent: [100], view: "space-fallback" },
   miniPopout: { width: 320, height: 440, themes: ["light", "dark"], textPercent: [100, 200] }, miniFallback: { width: 375, theme: "light", textPercent: 100, pet: "off", pack: false },
   forceOverflow: options.forceOverflow, baseline: options.baseline, captures: [], findings: [], spaceChecks: [], workerChecks: [],
@@ -1047,10 +1047,11 @@ async function runPaletteChecks(ticket) {
 }
 
 async function runGovernor(ticket) {
-  for (const width of [375, 1440]) for (const theme of ["light", "dark"]) for (const palette of ["default", "maru"]) {
+  for (const width of report.matrix.widths) for (const theme of report.matrix.themes)
+  for (const textPercent of report.matrix.textPercent) for (const palette of ["default", "maru"]) {
     const context = await browser.newContext({ viewport: { width, height: 1000 }, colorScheme: theme, reducedMotion: "reduce" });
     const page = await context.newPage();
-    const scenario = { width, theme, textPercent: 100 };
+    const scenario = { width, theme, textPercent };
     const view = `governor-${palette}`;
     try {
       page.setDefaultTimeout(8000);
@@ -1059,31 +1060,46 @@ async function runGovernor(ticket) {
       await page.goto(url.href);
       await page.locator('#areas a[href="#/local/govern"]').click();
       const panel = page.locator('[data-govern="usage"]');
-      await panel.getByText("Lower projected window usage", { exact: true }).waitFor();
+      await panel.getByText("Weekly usage by repo", { exact: true }).waitFor();
+      await page.evaluate(({ textPercent, force }) => {
+        document.documentElement.style.fontSize = `${textPercent}%`;
+        if (force) {
+          const bad = document.createElement("div");
+          bad.style.width = "200vw";
+          bad.style.height = "1px";
+          document.body.append(bad);
+        }
+      }, { textPercent, force: options.forceOverflow });
+      await settle(page);
       const details = await panel.evaluate((node) => {
-        const zeroRow = [...node.querySelectorAll("tr")].find((row) => row.textContent.startsWith("available-plan"));
+        const rows = [...node.querySelectorAll("tbody tr")].map((row) => [...row.cells].map((cell) => cell.textContent).join("|"));
         return {
           text: node.textContent,
           captions: [...node.querySelectorAll("caption")].map((caption) => caption.textContent),
           inline: node.querySelectorAll("[style], script").length,
+          wraps: [...node.querySelectorAll("tbody td, tbody th")].some((cell) => getComputedStyle(cell).whiteSpace !== "nowrap"),
           usable: Array.from(node.querySelectorAll(".ui-table-wrap")).every((table) =>
             table.getBoundingClientRect().right <= innerWidth + 1 && ["auto", "scroll"].includes(getComputedStyle(table).overflowX)),
-          zeroes: zeroRow ? [...zeroRow.querySelectorAll("td")].slice(0, 2).map((cell) => cell.textContent) : [],
+          rows,
         };
       });
       const applied = await page.locator("html").getAttribute("data-palette");
       const findings = [];
       if (applied !== (palette === "maru" ? "maru" : null) ||
-          details.captions.join() !== "Account pace,Credits,Weekly usage by tool,Weekly usage by repo,Recent placement decisions" ||
-          details.zeroes.join() !== "0.0%,0.0%" || !details.text.includes("Unknown (missing or invalid reading)") ||
+          details.captions.join() !== "Account pace,Credits,Weekly usage by tool,Weekly usage by repo" ||
+          !details.rows.includes("available-plan|0.0%|0.0%|claude|week|2026-12-20 12:00|Unknown") ||
+          !details.rows.includes("fast-plan|175.0%|87.5%|claude|week|2026-12-20 12:00|2026-12-17 12:00") ||
+          !details.rows.includes("monthly-credit|900|1000|2026-12-25 00:00|8") ||
+          !details.rows.includes("claude|2|211,020|50.0%") || !details.rows.includes("console|3|612,420|66.7%") ||
+          !details.text.includes("Placement decisions are unknown") ||
           !details.text.includes("projected exhaustion") || !details.text.includes("more than half unused") ||
-          details.inline || !details.usable ||
-          /example\.invalid|\/home\/example|\/Users\/example|confidential|secret-private-row|fixture attack|123456/.test(details.text)) {
-        findings.push({ kind: "governor-fixture", detail: "Fixture did not preserve values, privacy, placement, or scrollable tables" });
+          details.inline || details.wraps || !details.usable ||
+          /pace-a|demo-code|demo-chat|example\.invalid|\/home\/example|\/Users\/example|confidential|secret-private-row|fixture attack|123456/.test(details.text)) {
+        findings.push({ kind: "governor-fixture", detail: "Fixture did not preserve released readings, privacy, unknown placements or scrollable tables" });
       }
       await capture(page, scenario, view, findings);
     } catch (error) {
-      report.findings.push({ capture: `${width}-${theme}-${view}`, kind: "governor-fixture", detail: error.message.slice(0, 1000) });
+      report.findings.push({ capture: `${width}-${theme}-${textPercent}-${view}`, kind: "governor-fixture", detail: error.message.slice(0, 1000) });
     } finally { await context.close(); }
   }
 }

@@ -40,6 +40,15 @@ test("released asuite captures retain quota windows, zeroes, UTC expiry and seve
 
 const totals = { input: 4, cache_read: 1, cache_write: 0, output: 7, calls: 1 };
 
+test("weekly shares count calls across all buckets before applying the display limit", async () => {
+  const small = { tool: "claude", repo: "project", bucket: "0–200K", totals };
+  const large = { ...small, bucket: ">400K", totals: { ...totals, calls: 50, input: 21000000 } };
+  const aggregate = { calls: 250, input: 21000800, cache_read: 201, cache_write: 0, output: 1407 };
+  const result = await read({}, { tools: { claude: aggregate }, usage: [...Array(200).fill(small), large] });
+  const expected = { tokens: 21002408, calls: 250, aboveContextFraction: 0.2 };
+  expect(result).toMatchObject({ report: { tools: [{ label: "claude", ...expected }], repos: [{ label: "project", ...expected }] } });
+});
+
 test("the snapshot omits private rows, fields, source details, unsafe labels and map keys", async () => {
   const result = await read({
     sources: [{ state: "unknown", label: "confidential", cause: "/home/example" }],
@@ -97,6 +106,11 @@ test("released argv is fixed and a failed status leaves the report readable", as
 });
 
 test("malformed JSON and refused reads have safe independent causes", async () => {
+  const provider = await createGovernorPlugin(async (argv) =>
+    argv[1] === "status" ? '{"quota":[{"used":0}],"credits":[]}' : "{bad").open(context);
+  expect(await provider.snapshot(snapshot)).toMatchObject({
+    status: { accounts: [expect.objectContaining({ usedFraction: 0 })] }, report: { unknown: "asuite returned invalid JSON" },
+  });
   for (const [error, cause] of [
     [{ killed: true, message: "private@fixture.invalid" }, "asuite exceeded the 10-second timeout"],
     [{ code: 1, message: "private@fixture.invalid" }, "asuite could not complete the command"],

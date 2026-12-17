@@ -37,22 +37,14 @@ function number(input: unknown, max = Number.MAX_SAFE_INTEGER): number | null {
 }
 
 function instant(input: unknown): string | null {
-  if (typeof input !== "string" || !/^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d(?:\.\d+)?(?:Z|[+-]\d\d:\d\d)$/.test(input)) return null;
-  const time = Date.parse(input);
-  return Number.isFinite(time) ? new Date(time).toISOString() : null;
+  const time = number(input, 8_640_000_000_000_000);
+  return time !== null && Number.isInteger(time) ? new Date(time).toISOString() : null;
 }
 
 function label(input: unknown): string | null {
   if (typeof input !== "string" || input.length > 80) return null;
   // Label segments can form a repo name, but never an absolute or traversing path.
   return /^[\p{L}\p{N}_][\p{L}\p{N}_. -]*(?:\/[\p{L}\p{N}_][\p{L}\p{N}_. -]*)?$/u.test(input) ? input : null;
-}
-
-function reason(input: unknown): string | null {
-  // Reasons are public prose. Suppress the whole value if it contains address,
-  // path, URI or escape syntax instead of trying to redact pieces of it.
-  return typeof input === "string" && input.length <= 160 &&
-    /^[\p{L}\p{N} _.,:;()+%!?-]+$/u.test(input) ? input : null;
 }
 
 function rows<T>(data: JsonObject, key: string, project: (row: JsonObject) => T): T[] | null {
@@ -64,13 +56,14 @@ function rows<T>(data: JsonObject, key: string, project: (row: JsonObject) => T)
 }
 
 function status(data: JsonObject, now: number) {
-  const accounts = rows(data, "accounts", (row) => ({
-    label: label(field(row, "label")), pace: number(field(row, "pace")), usedFraction: number(field(row, "usedFraction"), 1),
-    resetAt: instant(field(row, "resetAt")), projectedExhaustionAt: instant(field(row, "projectedExhaustionAt")),
+  const accounts = rows(data, "quota", (row) => ({
+    tool: label(field(row, "tool")), window: label(field(row, "window")),
+    label: label(field(row, "account")), pace: number(field(row, "pace")), usedFraction: number(field(row, "used"), 1),
+    resetAt: instant(field(row, "reset_ms")), projectedExhaustionAt: instant(field(row, "exhaustion_ms")),
   }));
   const credits = rows(data, "credits", (row) => {
-    const expiresAt = instant(field(row, "expiresAt"));
-    return { label: label(field(row, "label")), balance: number(field(row, "balance")), monthlyCap: number(field(row, "monthlyCap")),
+    const expiresAt = instant(field(row, "expires_ms"));
+    return { label: label(field(row, "account")), balance: number(field(row, "balance")), monthlyCap: number(field(row, "cap")),
       expiresAt, daysLeft: expiresAt ? Math.ceil((Date.parse(expiresAt) - now) / DAY_MS) : null };
   });
   const warnings: { kind: string; label: string | null }[] = [];
@@ -86,24 +79,76 @@ function status(data: JsonObject, now: number) {
       warnings.push({ kind: "credit", label: credit.label });
     }
   }
-  return { accounts, credits, warnings };
+  const sources = field(data, "sources");
+  const incomplete = Array.isArray(sources) && sources.some((entry) => {
+    const row = object(entry);
+    return row && field(row, "state") !== "ok";
+  });
+  return { accounts, credits, warnings, incomplete };
+}
+
+function count(value: unknown): number | null {
+  return typeof value === "number" && Number.isSafeInteger(value) && value >= 0 ? value : null;
+}
+
+function add(a: number | null, b: number | null): number | null {
+  return a === null || b === null ? null : count(a + b);
+}
+
+// The ledger separates uncached input, cache reads, cache writes and output.
+function totals(row: JsonObject | null) {
+  const get = (key: string) => row ? count(field(row, key)) : null;
+  const tokens = ["input", "cache_read", "cache_write", "output"]
+    .reduce<number | null>((sum, key) => add(sum, get(key)), 0);
+  return { calls: get("calls"), tokens };
+}
+
+type Usage = ReturnType<typeof totals> & { above: number | null };
+
+function accumulate(groups: Map<string, Usage>, key: string | null, item: Usage) {
+  if (!key) return;
+  const prev = groups.get(key);
+  groups.set(key, prev ? {
+    calls: add(prev.calls, item.calls), tokens: add(prev.tokens, item.tokens), above: add(prev.above, item.above),
+  } : item);
 }
 
 function report(data: JsonObject) {
-  const usage = (row: JsonObject) => ({
-    label: label(field(row, "label")), tokens: number(field(row, "tokens")),
-    aboveContextFraction: number(field(row, "aboveContextFraction"), 1),
-  });
+  const tools = object(field(data, "tools"));
+  const usage = field(data, "usage");
+  const byTool = new Map<string, Usage>();
+  const byRepo = new Map<string, Usage>();
+  let stored = false;
+  // Aggregate every public bucket before limiting the displayed groups. Never
+  // average percentages across calls or substitute an input/cost share for a call share.
+  if (Array.isArray(usage)) for (const entry of usage) {
+    const row = object(entry);
+    if (!row) continue;
+    if (field(row, "source_ok") === false) stored = true;
+    const total = totals(object(field(row, "totals")));
+    const bucket = field(row, "bucket");
+    const above = bucket === "0–200K" ? 0 : bucket === ">200K–400K" || bucket === ">400K" ? total.calls : null;
+    const item = { ...total, above };
+    accumulate(byTool, label(field(row, "tool")), item);
+    accumulate(byRepo, label(field(row, "repo")), item);
+  }
+  function reading(name: string, { tokens, calls, above }: Usage) {
+    return { label: name, tokens, calls, aboveContextFraction: calls && above !== null ? above / calls : null };
+  }
   return {
-    tools: rows(data, "tools", usage),
-    repos: rows(data, "repos", usage),
-    placements: rows(data, "placements", (row) => {
-      const mode = field(row, "mode");
-      return {
-        at: instant(field(row, "at")), tool: label(field(row, "tool")), label: label(field(row, "label")), reason: reason(field(row, "reason")),
-        mode: mode === "off" || mode === "shadow" || mode === "enforce" ? mode : null,
-      };
-    }),
+    tools: tools ? Object.keys(tools).flatMap((key) => {
+      if (["private", "privateFields", "visibility"].includes(key)) return [];
+      const row = object(field(tools, key));
+      if (!row || !label(key)) return [];
+      const total = totals(row);
+      const group = byTool.get(key);
+      // A partial set of buckets cannot establish a share for the tool total.
+      const above = group && group.calls === total.calls ? group.above : null;
+      return [reading(key, { ...total, above })];
+    }).slice(0, MAX_ROWS) : null,
+    repos: Array.isArray(usage) ? [...byRepo].slice(0, MAX_ROWS).map(([name, group]) => reading(name, group)) : null,
+    stored,
+    placements: null,
   };
 }
 
@@ -117,7 +162,7 @@ function failure(error: unknown): string {
 
 async function readSource(run: GovernorRunner, source: Source) {
   let output;
-  try { output = await run(["govern", source, "--json"]); }
+  try { output = await run(source === "status" ? ["govern", "status", "--json"] : ["govern", "report", "--format", "json"]); }
   catch (error) { return { error: failure(error) } as const; }
   try {
     const data = object(JSON.parse(output));
@@ -133,8 +178,12 @@ export function createGovernorPlugin(run: GovernorRunner = runAsuite, now = Date
     manifest: { api: 1, tool: "govern", title: "Usage", version: "1.0.0", panels: [{ id: "govern", title: "Usage", maxAgeMs: 30_000 }], capabilities: { actions: [] } },
     async open() {
       const js = await readFile(new URL("./panel.js", import.meta.url), "utf8");
+      const css = `
+        [data-govern="usage"] > * { margin-block: 0 var(--acon-space-3); }
+        [data-govern="usage"] :is(th, td) { white-space: nowrap; }
+      `;
       return {
-        assets: { js },
+        assets: { js, css },
         async snapshot({ panel }) {
           if (panel !== "govern") return { ok: false, error: "Unknown usage panel" };
           const [current, history] = await Promise.all([readSource(run, "status"), readSource(run, "report")]);
