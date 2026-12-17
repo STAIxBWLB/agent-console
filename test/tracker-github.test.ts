@@ -160,6 +160,10 @@ test("refresh names references GitHub cannot resolve and keeps other GraphQL err
     throw Object.assign(new Error("gh"), { stdout: JSON.stringify({ errors: [{ type: "NOT_FOUND", path: ["r1"] }, { type: "NOT_FOUND", path: ["r7"] }] }) });
   };
   await expect(refreshItems([url(1), url(2)], mixed)).rejects.toThrow("GitHub read failed.");
+  const padded: GhRunner = async () => {
+    throw Object.assign(new Error("gh"), { stdout: JSON.stringify({ errors: [{ type: "NOT_FOUND", path: ["r1"] }, { type: "NOT_FOUND", path: ["r01"] }] }) });
+  };
+  await expect(refreshItems([url(1), url(2)], padded)).rejects.toThrow("GitHub read failed.");
   await expect(refreshItems([url(1)], fake({ data: { r0: { issueOrPullRequest: null } } }).run)).rejects.toThrow(url(1));
   await expect(refreshItems([url(1)], fake({ data: { r0: { issueOrPullRequest: { ...issue(1), repository: { nameWithOwner: "desk/new" } } } } }).run))
     .rejects.toThrow(url(1) + ". The item may have moved");
