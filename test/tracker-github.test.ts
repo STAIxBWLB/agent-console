@@ -141,3 +141,30 @@ test("invalid inputs never invoke gh and read failures never copy private diagno
   await expect(refreshItems([url(1)], async () => "PRIVATE TOKEN")).rejects.toThrow(
     "GitHub returned incomplete or invalid data. Check access to all items and retry the read.");
 });
+
+test("refresh names references GitHub cannot resolve and keeps other GraphQL errors generic", async () => {
+  const failing = (path: unknown[], type = "NOT_FOUND"): GhRunner => async () => {
+    throw Object.assign(new Error("gh: PRIVATE DETAIL"), { stdout: JSON.stringify({
+      data: { r0: { issueOrPullRequest: issue(1) }, r1: { issueOrPullRequest: null } },
+      errors: [{ type, path, message: "PRIVATE DETAIL" }] }) });
+  };
+  const message = await refreshItems([url(1), url(2)], failing(["r1", "issueOrPullRequest"])).catch((error: Error) => error.message);
+  expect(message).toStartWith("Not found on GitHub or no longer accessible: " + url(2) + ". ");
+  expect(message).toContain("acon tracker remove URL --apply");
+  expect(message).not.toContain(url(1));
+  expect(message).not.toContain("PRIVATE");
+  await expect(refreshItems([url(1), url(2)], failing(["r1"], "FORBIDDEN"))).rejects.toThrow(
+    "GitHub read failed. Run gh auth status and check access to the requested repositories or project.");
+  await expect(refreshItems([url(1), url(2)], failing(["r7"]))).rejects.toThrow("GitHub read failed.");
+  const mixed: GhRunner = async () => {
+    throw Object.assign(new Error("gh"), { stdout: JSON.stringify({ errors: [{ type: "NOT_FOUND", path: ["r1"] }, { type: "NOT_FOUND", path: ["r7"] }] }) });
+  };
+  await expect(refreshItems([url(1), url(2)], mixed)).rejects.toThrow("GitHub read failed.");
+  const padded: GhRunner = async () => {
+    throw Object.assign(new Error("gh"), { stdout: JSON.stringify({ errors: [{ type: "NOT_FOUND", path: ["r1"] }, { type: "NOT_FOUND", path: ["r01"] }] }) });
+  };
+  await expect(refreshItems([url(1), url(2)], padded)).rejects.toThrow("GitHub read failed.");
+  await expect(refreshItems([url(1)], fake({ data: { r0: { issueOrPullRequest: null } } }).run)).rejects.toThrow(url(1));
+  await expect(refreshItems([url(1)], fake({ data: { r0: { issueOrPullRequest: { ...issue(1), repository: { nameWithOwner: "desk/new" } } } } }).run))
+    .rejects.toThrow(url(1) + ". The item may have moved");
+});

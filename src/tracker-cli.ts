@@ -13,11 +13,12 @@ const verbs = {
   move: { count: [3], options: [] },
   import: { count: [2], options: ["--apply"] },
   refresh: { count: [1, 2], options: ["--apply"] },
+  remove: { count: [2], options: ["--apply"] },
 };
 
 export function trackerUsage(args: string[], flags: Set<string>, values: Values): string | undefined {
   const verb = args[0];
-  if (!verb || !Object.hasOwn(verbs, verb)) return "tracker takes setup, list, add, move, import or refresh";
+  if (!verb || !Object.hasOwn(verbs, verb)) return "tracker takes setup, list, add, move, remove, import or refresh";
   const rule: { count: number[]; options: string[] } = verbs[verb as keyof typeof verbs];
   if (!rule.count.includes(args.length)) return "wrong number of arguments for tracker " + verb;
   for (const name of [...flags, ...Object.keys(values)]) {
@@ -85,7 +86,7 @@ export async function trackerCommand(home: string, args: string[], flags: Set<st
         message: (apply ? "Imported" : "Preview only, would add") + " " + result.added + " items. " + result.existing + " already tracked, " + archived + " archived." };
     } finally { store.close(); }
   }
-  const store = new TrackerStore(home, verb === "list" || (verb === "refresh" && !apply));
+  const store = new TrackerStore(home, verb === "list" || ((verb === "refresh" || verb === "remove") && !apply));
   try {
     if (verb === "list") {
       const all = store.list();
@@ -102,6 +103,11 @@ export async function trackerCommand(home: string, args: string[], flags: Set<st
         message: (apply ? "Refreshed" : "Preview only, would update") + " " + result.updated + " of " + selected.length + " items. Status changes " + result.moved + "." };
     }
     const { url } = parseTrackerUrl(target);
+    if (verb === "remove") {
+      const item = store.remove(url, apply);
+      return { applied: apply, item, message: (apply ? "Removed " : "Preview only, would remove ") + item.url +
+        " from the local board. GitHub is unchanged." + (apply ? "" : " Run with --apply to remove it.") };
+    }
     const title = values["--title"]?.[0];
     if (verb === "add" && title === undefined) {
       if (!store.get(url)) {

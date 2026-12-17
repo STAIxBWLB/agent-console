@@ -31,11 +31,35 @@ const runGh: GhRunner = (argv) => new Promise((resolve, reject) => {
   execFile("gh", argv, {
     encoding: "utf8", timeout: 30_000, killSignal: "SIGKILL", shell: false, maxBuffer: 4 * 1024 * 1024,
     env: { ...process.env, GH_PROMPT_DISABLED: "1" },
-  }, (error, stdout) => error ? reject(error) : resolve(stdout));
+  }, (error, stdout) => error ? reject(Object.assign(error, { stdout })) : resolve(stdout));
 });
 
 function invalid(): never {
   throw new TrackerError("GitHub returned incomplete or invalid data. Check access to all items and retry the read.");
+}
+
+// Carries only the aliases GitHub could not resolve, never its diagnostic text.
+class NotFound extends TrackerError {
+  constructor(readonly aliases: string[]) {
+    super("GitHub read failed. Run gh auth status and check access to the requested repositories or project.");
+  }
+}
+
+function notFound(stdout: unknown): string[] | undefined {
+  try {
+    const errors = row(JSON.parse(String(stdout))).errors;
+    if (!Array.isArray(errors) || !errors.length) return;
+    const aliases = errors.map((error) => {
+      const { type, path } = row(error);
+      return type === "NOT_FOUND" && Array.isArray(path) && typeof path[0] === "string" && /^r\d+$/.test(path[0]) ? path[0] : "";
+    });
+    return aliases.every(Boolean) ? aliases : undefined;
+  } catch { return; }
+}
+
+function gone(urls: string[]): never {
+  throw new TrackerError("Not found on GitHub or no longer accessible: " + urls.join(", ") +
+    ". Check access, or drop it from the board with acon tracker remove URL --apply.");
 }
 
 function row(value: unknown): Row {
@@ -53,9 +77,11 @@ async function query(run: GhRunner, document: string, args: string[]): Promise<R
   try { json = await run(["api", "graphql", "--hostname", "github.com", "-f", `query=${document}`, ...args]); }
   catch (error) {
     // gh errors may contain the full command, response and private diagnostic text.
-    const cause = error as { code?: unknown; killed?: boolean } | null;
+    const cause = error as { code?: unknown; killed?: boolean; stdout?: unknown } | null;
     if (cause?.code === "ENOENT") throw new TrackerError("GitHub CLI is missing. Install gh and run gh auth login.");
     if (cause?.killed) throw new TrackerError("GitHub read timed out after 30 seconds. Check connectivity and retry.");
+    const aliases = notFound(cause?.stdout);
+    if (aliases) throw new NotFound(aliases);
     throw new TrackerError("GitHub read failed. Run gh auth status and check access to the requested repositories or project.");
   }
   let result: unknown;
@@ -168,10 +194,24 @@ export async function refreshItems(urls: readonly string[], run: GhRunner = runG
       args.push("-f", `o${i}=${owner}`, "-f", `r${i}=${name}`, "-F", `n${i}=${number}`);
       return `r${i}:repository(owner:$o${i}, name:$r${i}) { issueOrPullRequest(number:$n${i}) { ${content} } }`;
     });
-    const data = await query(run, `query(${variables.join(",")}) { ${selections.join(" ")} }`, args);
+    let data: Row;
+    try { data = await query(run, `query(${variables.join(",")}) { ${selections.join(" ")} }`, args); }
+    catch (error) {
+      // Any alias outside this batch means an unexpected response: keep the generic error.
+      const aliases = batch.map((_, i) => `r${i}`);
+      const missing = error instanceof NotFound && error.aliases.every((alias) => aliases.includes(alias))
+        ? batch.filter((_, i) => error.aliases.includes(aliases[i]!)) : [];
+      if (missing.length) gone(missing.map((ref) => ref.url));
+      throw error;
+    }
     for (const [i, ref] of batch.entries()) {
-      const item = source(row(data[`r${i}`]).issueOrPullRequest);
-      if (item.url !== ref.url) throw new TrackerError("GitHub returned a different repository, number or item kind. Check the tracked URL and retry.");
+      const value = row(data[`r${i}`]).issueOrPullRequest;
+      if (value === null) gone([ref.url]);
+      const item = source(value);
+      if (item.url !== ref.url) {
+        throw new TrackerError("GitHub returned a different repository, number or item kind for " + ref.url +
+          ". The item may have moved: add the new URL and remove the old one with acon tracker remove URL --apply.");
+      }
       items.push(item);
     }
   }

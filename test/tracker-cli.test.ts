@@ -28,7 +28,7 @@ afterEach(() => { for (const home of homes.splice(0)) rmSync(home, { recursive: 
 
 test("tracker input rejects ambiguous or misplaced options", () => {
   for (const args of [[], ["drop"], ["setup", ref], ["add"], ["list", "--apply"], ["move", ref, "Review"],
-    ["refresh", "--query", "todo"], ["import"], ["add", ref, "--title", "x", "--title", "z"]]) {
+    ["refresh", "--query", "todo"], ["import"], ["add", ref, "--title", "x", "--title", "z"], ["remove"], ["remove", ref, "--title", "x"]]) {
     expect(parse(["tracker", ...args])).toMatchObject({ error: expect.any(String), next: "acon help tracker" });
   }
 });
@@ -110,4 +110,16 @@ test("operator preview and apply keep project membership separate from later Git
   const next = scratch();
   expect(await trackerCommand(next, ["add", ref], new Set(), {}, async () =>
     JSON.stringify({ data: { r0: { issueOrPullRequest: issue } } }))).toMatchObject({ item: { url: ref, title: "Review", state: "OPEN", status: "Todo" } });
+});
+
+test("remove previews without writing, deletes one local item with --apply and never calls gh", async () => {
+  const home = scratch();
+  await expect(trackerCommand(home, ["remove", ref], new Set(), {})).rejects.toThrow("Item is missing.");
+  expect(existsSync(join(home, "console"))).toBe(false);
+  cli(home, "add", ref, "--title", "Stale item");
+  expect(cli(home, "remove", ref)).toMatchObject({ applied: false, item: { url: ref } });
+  expect(cli(home, "list").total).toBe(1);
+  expect(cli(home, "remove", ref, "--apply")).toMatchObject({ applied: true, item: { url: ref, title: "Stale item" } });
+  expect(cli(home, "list").total).toBe(0);
+  await expect(trackerCommand(home, ["remove", ref], new Set(["--apply"]), {})).rejects.toThrow("Item is missing.");
 });
