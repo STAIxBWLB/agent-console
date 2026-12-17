@@ -1,10 +1,114 @@
 {
-  "tools": [{"label":"codex","tokens":182040,"aboveContextFraction":0.63}, {"label":"kilo","tokens":0,"aboveContextFraction":0}],
-  "repos": [{"label":"fixture/console","tokens":104000,"aboveContextFraction":0.53}, {"label":"fixture/empty"}],
-  "placements": [
-    {"at":"2026-12-06T09:00:00Z","tool":"codex","label":"available-plan","reason":"Lower projected window usage","mode":"shadow"},
-    {"at":"2026-12-06T08:00:00Z","tool":"codex","label":"fast-plan","reason":"Read /home/example and person@example.invalid","mode":"off"},
-    {"tool":"kilo","reason":"confidential placement rule","privateFields":["reason"],"mode":"enforce"},
-    {"tool":"kilo","reason":"<script>fixture attack</script>","mode":"invalid"}
-  ]
+  "since_ms": 1796874580329,
+  "sources": [
+    {
+      "label": "pace-a",
+      "kind": "claude-quota",
+      "state": "ok",
+      "cause": null
+    },
+    {
+      "label": "pace-b",
+      "kind": "claude-quota",
+      "state": "ok",
+      "cause": null
+    },
+    {
+      "label": "demo-chat",
+      "kind": "claude-transcript",
+      "state": "ok",
+      "cause": null
+    },
+    {
+      "label": "demo-code",
+      "kind": "codex-rollout",
+      "state": "ok",
+      "cause": null
+    },
+    {
+      "label": "pool",
+      "kind": "credits",
+      "state": "ok",
+      "cause": null
+    }
+  ],
+  "usage": [
+    {
+      "tool": "claude",
+      "account": "fast-plan",
+      "repo": "console",
+      "bucket": "0–200K",
+      "after_200": false,
+      "source_ok": true,
+      "totals": {
+        "calls": 1,
+        "input": 500,
+        "cache_read": 100,
+        "cache_write": 20,
+        "output": 180,
+        "priced_calls": 0,
+        "observed_cost": 0.0
+      }
+    },
+    {
+      "tool": "claude",
+      "account": "fast-plan",
+      "repo": "console",
+      "bucket": ">200K–400K",
+      "after_200": false,
+      "source_ok": true,
+      "totals": {
+        "calls": 1,
+        "input": 200000,
+        "cache_read": 10000,
+        "cache_write": 100,
+        "output": 120,
+        "priced_calls": 0,
+        "observed_cost": 0.0
+      }
+    },
+    {
+      "tool": "codex",
+      "account": "available-plan",
+      "repo": "console",
+      "bucket": ">400K",
+      "after_200": false,
+      "source_ok": true,
+      "totals": {
+        "calls": 1,
+        "input": 300000,
+        "cache_read": 101000,
+        "cache_write": 0,
+        "output": 400,
+        "priced_calls": 0,
+        "observed_cost": 0.0
+      }
+    }
+  ],
+  "tools": {
+    "claude": {
+      "calls": 2,
+      "input": 200500,
+      "cache_read": 10100,
+      "cache_write": 120,
+      "output": 300,
+      "priced_calls": 0,
+      "observed_cost": 0.0
+    },
+    "codex": {
+      "calls": 1,
+      "input": 300000,
+      "cache_read": 101000,
+      "cache_write": 0,
+      "output": 400,
+      "priced_calls": 0,
+      "observed_cost": 0.0
+    }
+  },
+  "headline": {
+    "claude_context_above_200k_call_share": 0.5,
+    "claude_context_above_200k_cost_share": null,
+    "claude_after_200_cost_share": null,
+    "codex_context_above_400k_input_share": 1.0
+  }
 }

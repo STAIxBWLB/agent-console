@@ -7,44 +7,96 @@ const context = { home: "/fixture", log() {} };
 const snapshot = { panel: "govern", after: 0 };
 registerConsoleConformance(fixtureGovernor());
 
-test("fixture projection shows real zeroes, omits private data, and derives both warnings", async () => {
+async function read(status: unknown, report: unknown) {
+  const provider = await createGovernorPlugin(async (argv) =>
+    JSON.stringify(argv[1] === "status" ? status : report), () => governorFixtureTime).open(context);
+  return provider.snapshot(snapshot);
+}
+
+test("released asuite captures retain quota windows, zeroes, UTC expiry and seven-day usage", async () => {
   const provider = await fixtureGovernor().open(context);
   const result = await provider.snapshot(snapshot);
   expect(result).toMatchObject({
     status: {
-      accounts: [expect.objectContaining({ label: "fast-plan", pace: 1.4 }), expect.objectContaining({ label: "available-plan", pace: 0, usedFraction: 0, projectedExhaustionAt: null }),
-        expect.objectContaining({ label: null }), expect.objectContaining({ label: null })],
-      credits: [expect.objectContaining({ label: "monthly-credit", balance: 900, daysLeft: 8 }), expect.objectContaining({ balance: null, monthlyCap: null })],
+      accounts: [
+        expect.objectContaining({ label: "available-plan", pace: 0, usedFraction: 0, projectedExhaustionAt: null }),
+        expect.objectContaining({ label: "fast-plan", tool: "claude", window: "week", pace: 1.75, usedFraction: 0.875,
+          resetAt: "2026-12-20T12:00:00.000Z", projectedExhaustionAt: "2026-12-17T12:00:00.000Z" }),
+      ],
+      credits: [{ label: "monthly-credit", balance: 900, monthlyCap: 1000, expiresAt: "2026-12-25T00:00:00.000Z", daysLeft: 8 }],
       warnings: [{ kind: "exhaustion", label: "fast-plan" }, { kind: "credit", label: "monthly-credit" }],
     },
     report: {
-      repos: [expect.objectContaining({ label: "fixture/console" }), expect.objectContaining({ tokens: null, aboveContextFraction: null })],
-      placements: [expect.objectContaining({ reason: "Lower projected window usage", mode: "shadow" }),
-        expect.objectContaining({ reason: null, mode: "off" }), expect.objectContaining({ reason: null, mode: "enforce" }),
-        expect.objectContaining({ reason: null, mode: null })],
+      tools: [
+        { label: "claude", tokens: 211020, calls: 2, aboveContextFraction: 0.5 },
+        { label: "codex", tokens: 401400, calls: 1, aboveContextFraction: 1 },
+      ],
+      repos: [{ label: "console", tokens: 612420, calls: 3, aboveContextFraction: 2 / 3 }],
+      placements: null,
     },
   });
-  expect(JSON.stringify(result)).not.toMatch(/example|\/home|\/Users|confidential|secret-private-row|<script>|123456|internal/);
   expect(await provider.action({ action: "anything" })).toEqual({ ok: false, error: "Usage is read-only" });
 });
 
-test("failed status leaves the report readable and never forwards exception messages", async () => {
+const totals = { input: 4, cache_read: 1, cache_write: 0, output: 7, calls: 1 };
+
+test("the snapshot omits private rows, fields, source details, unsafe labels and map keys", async () => {
+  const result = await read({
+    sources: [{ state: "unknown", label: "confidential", cause: "/home/example" }],
+    quota: [{ account: "secret-private-row", private: true, pace: 123456 }, { account: "person@example.invalid", source: "confidential", pace: 0.2 },
+      { account: "/Users/example", tool: "<script>", window: "/home/example", used: 0.4, privateFields: ["used"] }],
+    credits: [{ account: "monthly", cap: 123456, private: { cap: true }, balance: 0 }],
+  }, {
+    tools: { claude: totals, "/home/example": totals, "secret-private-row": { private: true, ...totals },
+      confidential: totals, privateFields: ["confidential"] },
+    usage: [{ repo: "private-repo", private: true, totals }, { repo: "person@example.invalid", totals },
+      { repo: "public", account: "confidential", tool: "claude", totals: { ...totals, input: 123456, privateFields: ["input"] }, source_ok: false }],
+    placements: [{ reason: "confidential" }],
+  });
+  expect(JSON.stringify(result)).not.toMatch(/example|\/home|\/Users|confidential|secret-private-row|private-repo|<script>|123456/);
+  expect(result).toMatchObject({
+    status: { incomplete: true, accounts: [expect.objectContaining({ label: null, pace: 0.2 }), expect.objectContaining({ label: null, usedFraction: null })],
+      credits: [expect.objectContaining({ balance: 0, monthlyCap: null })] },
+    report: { stored: true, placements: null, tools: [expect.objectContaining({ label: "claude" })],
+      repos: [expect.objectContaining({ label: "public", tokens: null, aboveContextFraction: null })] },
+  });
+});
+
+test("missing fields, malformed timestamps and incomplete totals never become zero or a warning", async () => {
+  const result = await read({
+    quota: [{ account: "demo", reset_ms: Number.MAX_SAFE_INTEGER, exhaustion_ms: -1, used: 2 }],
+    credits: [{ balance: 10, cap: 11, expires_ms: "1798156800000" }],
+  }, {
+    tools: { claude: { calls: 2, input: 0 }, codex: { ...totals, calls: 0 } },
+    usage: [{ tool: "claude", repo: "project", bucket: ">400K", totals }, { repo: "project", totals: {} }],
+  });
+  expect(result).toMatchObject({
+    status: { accounts: [expect.objectContaining({ pace: null, usedFraction: null, resetAt: null, projectedExhaustionAt: null })],
+      credits: [expect.objectContaining({ expiresAt: null, daysLeft: null })], warnings: [] },
+    report: { tools: [expect.objectContaining({ tokens: null, aboveContextFraction: null }),
+      expect.objectContaining({ calls: 0, aboveContextFraction: null })],
+      repos: [expect.objectContaining({ tokens: null, calls: null, aboveContextFraction: null })] },
+  });
+  expect(await read({}, {})).toMatchObject({ status: { accounts: null, credits: null }, report: { tools: null, repos: null, placements: null } });
+});
+
+test("released argv is fixed and a failed status leaves the report readable", async () => {
   const calls: string[][] = [];
   const provider = await createGovernorPlugin(async (argv) => {
     calls.push([...argv]);
     if (argv[1] === "status") throw Object.assign(new Error("/Users/person"), { code: "ENOENT" });
-    return JSON.stringify({ tools: [{ label: "codex", tokens: 12 }], repos: [] });
+    return JSON.stringify({ tools: { codex: totals }, usage: [] });
   }).open(context);
-  expect(await provider.snapshot({ ...snapshot, injected: "anything" })).toEqual({
+  expect(await provider.snapshot({ ...snapshot, injected: "anything" })).toMatchObject({
     status: { unknown: "asuite was not found on the console host" },
-    report: { tools: [{ label: "codex", tokens: 12, aboveContextFraction: null }], repos: [], placements: null },
+    report: { tools: [{ label: "codex", calls: 1, tokens: 12, aboveContextFraction: null }], repos: [], placements: null },
   });
-  expect(calls).toEqual([["govern", "status", "--json"], ["govern", "report", "--json"]]);
+  expect(calls).toEqual([["govern", "status", "--json"], ["govern", "report", "--format", "json"]]);
   expect(await provider.snapshot({ panel: "--unsafe", after: 0 })).toMatchObject({ ok: false });
   expect(calls).toHaveLength(2);
 });
 
-test("malformed JSON, refused reads and missing fields have unknown values", async () => {
+test("malformed JSON and refused reads have safe independent causes", async () => {
   for (const [error, cause] of [
     [{ killed: true, message: "private@fixture.invalid" }, "asuite exceeded the 10-second timeout"],
     [{ code: 1, message: "private@fixture.invalid" }, "asuite could not complete the command"],
@@ -60,16 +112,16 @@ test("malformed JSON, refused reads and missing fields have unknown values", asy
 });
 
 test("warning cutoffs are strict for unused fraction and early exhaustion", async () => {
-  const provider = await createGovernorPlugin(async (argv) => JSON.stringify(argv[1] === "report" ? {} : {
-    accounts: [{ label: "boundary", resetAt: "2026-12-12T00:00:00Z", projectedExhaustionAt: "2026-12-11T00:00:00Z" }],
+  const day = 86400000;
+  const expiry = governorFixtureTime + 14 * day;
+  const result = await read({
+    quota: [{ account: "boundary", reset_ms: expiry, exhaustion_ms: expiry - day }],
     credits: [
-      { label: "half-used", balance: 50, monthlyCap: 100, expiresAt: "2026-12-20T00:00:00Z" },
-      { label: "expired", balance: 100, monthlyCap: 100, expiresAt: "2026-12-05T00:00:00Z" },
-      { label: "due-in-fourteen", balance: 51, monthlyCap: 100, expiresAt: "2026-12-20T00:00:00Z" },
-      { label: "later", balance: 100, monthlyCap: 100, expiresAt: "2026-12-20T00:00:01Z" },
+      { account: "half-used", balance: 50, cap: 100, expires_ms: expiry },
+      { account: "expired", balance: 100, cap: 100, expires_ms: governorFixtureTime - 1 },
+      { account: "due-in-fourteen", balance: 51, cap: 100, expires_ms: expiry },
+      { account: "later", balance: 100, cap: 100, expires_ms: expiry + 1 },
     ],
-  }), () => governorFixtureTime).open(context);
-  expect(await provider.snapshot(snapshot)).toMatchObject({
-    status: { warnings: [{ kind: "credit", label: "due-in-fourteen" }] },
-  });
+  }, {});
+  expect(result).toMatchObject({ status: { warnings: [{ kind: "credit", label: "due-in-fourteen" }] } });
 });
