@@ -219,7 +219,7 @@ export async function runTui(fleet: Fleet, input: NodeJS.ReadStream = process.st
       const budget = wide ? size : Math.max(3, cols - 6 - status.length - load.length);
       parts.push(cell(clip(name, Math.max(1, budget - width(suffix))) + suffix, budget));
       if (wide) parts.push("  ", state(status, 11), "  ", number(load, 8), "  ",
-        number(load === "-" ? "-" : String(queued), 6), "  ", [flag || "", 33]);
+        number(load === "-" && queued === 0 ? "-" : String(queued), 6), "  ", [flag || "", 33]);
       else parts.push(" ", state(status), " ", number(load, 1));
       return line(parts, current, status === "stopped");
     });

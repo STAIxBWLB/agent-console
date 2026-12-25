@@ -344,3 +344,24 @@ test("Fleet detail groups identity with the footer at 80x24", async () => {
     expect(lines.at(-1)).toStartWith("Esc back");
   } finally { await ui.close(); }
 });
+
+test("wide Fleet rows retain queued deliveries on stopped and stale projects", async () => {
+  const projects = [
+    { ...project, state: "stopped" },
+    { id: "empty", state: "stopped", peers: {} },
+    { id: "live", state: "running", instanceId: "two", peers: {} },
+  ];
+  let offline = false;
+  const ui = terminal(model(async () => offline ? { status: 503, data: {} } : { status: 200, data: { projects } }));
+  try {
+    await settle();
+    const current = ui.text;
+    offline = true;
+    ui.key("r");
+    await settle();
+    expect(current).toMatch(/weekly +stopped +- +3\b/);
+    expect(current).toMatch(/empty +stopped +- +-/);
+    expect(current).toMatch(/live +running +0\/0 +0\b/);
+    expect(ui.text).toMatch(/weekly +stale +- +3\b/);
+  } finally { await ui.close(); }
+});
