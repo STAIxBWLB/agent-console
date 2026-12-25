@@ -17,10 +17,11 @@ const help = [
 // Clean every line before adding our own terminal sequences, including prompts and result messages.
 const clean = (value: string) => value.replace(/[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]/gu, " ");
 const width = (s: string) => Bun.stringWidth(s, { ambiguousIsNarrow: true });
+const graphemes = new Intl.Segmenter(undefined, { granularity: "grapheme" });
 function wrap(value: string, limit: number): string[] {
   const lines: string[] = [];
   let line = "", cells = 0;
-  for (const ch of clean(value)) {
+  for (const { segment: ch } of graphemes.segment(clean(value))) {
     const n = width(ch);
     if (cells + n > limit) { lines.push(line); line = ""; cells = 0; }
     line += ch;
@@ -83,7 +84,7 @@ export async function runTui(fleet: Fleet, input: NodeJS.ReadStream = process.st
     const line = (parts: Part[], selected = false, muted = false) => {
       let left = cols, result = "";
       for (const part of parts) {
-        if (!left) break;
+        if (left <= 0) break;
         const [value, role] = typeof part === "string" ? [part, 0] : part;
         const text = clip(value, left);
         left -= width(text);
@@ -92,7 +93,7 @@ export async function runTui(fleet: Fleet, input: NodeJS.ReadStream = process.st
         result += text;
         if (code && !selected) result += csi + "0m";
       }
-      return selected ? result + " ".repeat(left) + csi + "0m" : result;
+      return selected ? result + " ".repeat(Math.max(0, left)) + csi + "0m" : result;
     };
     const state = (value: string, size = 0): Part => [size ? cell(value, size) : value,
       value === "running" ? 32 : value === "busy" ? 36 : value === "paused" ? 33 :

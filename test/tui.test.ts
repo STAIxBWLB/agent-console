@@ -395,3 +395,47 @@ test("empty NO_COLOR leaves terminal colors enabled", async () => {
     await ui.close();
   }
 });
+
+test("selected doing text with a warning emoji cannot overflow padding at 80x24", async () => {
+  const peers = { alpha: { state: "busy", doing: "⚠️" + "x".repeat(100) } };
+  const ui = terminal(model(async () => ({ status: 200, data: { projects: [{ ...project, peers }] } })));
+  try {
+    await settle();
+    Object.assign(ui.output, { columns: 80, rows: 24 });
+    expect(() => ui.key(enter)).not.toThrow();
+    expect(ui.text).toContain("⚠️");
+    expect(ui.text.split("\r\n").every(s => Bun.stringWidth(s) < 80)).toBe(true);
+  } finally { await ui.close(); }
+});
+
+test("Fleet clips whole emoji in selected and unselected projects and peers", async () => {
+  for (const emoji of ["⚠️", "🇰🇷", "1️⃣", "👍🏽"]) {
+    const long = emoji + "x".repeat(100);
+    const peers = Object.fromEntries(["a", "b"].map(id => [id + long, { state: "busy", doing: long }]));
+    const projects = ["a", "b"].map(id => ({ ...project, id, root: "/" + id + long, peers }));
+    for (const columns of [80, 50, 28]) {
+      const ui = terminal(model(async () => ({ status: 200, data: { projects } })));
+      try {
+        await settle();
+        Object.assign(ui.output, { columns, rows: 24 });
+        ui.output.emit("resize");
+        const check = (detail: boolean) => {
+          const lines = ui.text.split("\r\n");
+          expect(lines.every(s => Bun.stringWidth(s) < columns)).toBe(true);
+          const rows = lines.filter(s => s.includes(detail ? "busy" : "running") && s.includes(emoji));
+          expect(rows).toHaveLength(2);
+          expect(rows.filter(s => s.startsWith("> "))).toHaveLength(1);
+          // Compact detail omits the doing column.
+          for (const row of rows) expect(row.split(emoji).length - 1).toBe(detail && columns >= 50 ? 2 : 1);
+        };
+        check(false);
+        ui.key("j");
+        check(false);
+        ui.key(enter);
+        check(true);
+        ui.key("j");
+        check(true);
+      } finally { await ui.close(); }
+    }
+  }
+});

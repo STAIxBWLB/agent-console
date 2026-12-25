@@ -135,11 +135,11 @@ export function createFleetView(root, { h, icon, readOnly, fleet }) {
     });
     detail.replaceChildren(back,
       h("div", { class: "fleet-between" }, h("h2", { text: row.name }), status(row.state)),
+      ...(reasons.length ? [h("p", { class: "fleet-notice", text: reasons.join(" · ") })] : []),
       h("dl", { class: "fleet-identity" },
         h("dt", { text: "Source" }), h("dd", { text: source(row) }),
         h("dt", { text: "Project" }), h("dd", { text: row.id }),
         h("dt", { text: "Instance" }), h("dd", { text: row.instanceId || "None" })),
-      ...(reasons.length ? [h("p", { class: "fleet-notice", text: reasons.join(" · ") })] : []),
       h("div", { class: "fleet-between" }, h("h3", { text: "Tasks" }), ...actions()),
       tasks.length ? h("div", { class: "fleet-actions" }, tasks.map(([kind, n]) => h("span", { class: "chip", text: stateLabel(kind) + " " + n }))) : meta("No task counts reported."),
       h("h3", { text: "Peers · " + peers.length }),
