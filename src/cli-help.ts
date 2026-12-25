@@ -7,6 +7,17 @@ const json = flag('--json', 'Print the result as JSON');
 const serveFlags = [flag('--host', 'Bind to a specific host', 'HOST'), flag('--port', 'Bind to a port', 'PORT'), flag('--origin', 'Allow an exact browser origin; repeatable', 'URL'), flag('--read-only', 'Refuse mutating console actions'), flag('--audit-view', 'Allow verified person sessions to view principal audit records')];
 export const HELP: Record<string, HelpCommand> = {
   ui: { summary: 'Open a local console with a one-time link', usage: 'acon ui [--no-open] [--json]', description: 'Start a local console on 127.0.0.1 with a one-time link.', flags: [flag('--no-open', 'Print the link without opening a browser'), json], examples: ['acon ui --no-open'], details: ['The server exits 5 minutes after the last request.', 'AGENTHUB_HOME defaults to ~/.agenthub and contains console plugins.'] },
+  tui: {
+    summary: 'Open Fleet in the terminal',
+    usage: 'acon tui [--read-only] [--json]',
+    description: 'Monitor registered projects and direct individual agents.',
+    flags: [flag('--read-only', 'Turn off actions'), json],
+    examples: ['acon tui', 'acon tui --read-only', 'acon tui --json'],
+    details: ['Uses the local Hub plugin. Check registration with acon plugins.',
+      'Use / to search, f to filter, Enter for detail, ? for help and q to quit.',
+      'Piped input or output and --json print one snapshot and exit.',
+      'ACON_READ_ONLY=1 disables actions.'],
+  },
   serve: { summary: 'Run an authenticated resident console', usage: 'acon serve [--host <host>] [--port <port>] [--origin <url>]... [--read-only] [--audit-view] [--json]', description: 'Run a resident console with Access or bearer authentication.', flags: [...serveFlags, json], examples: ['acon serve --host 127.0.0.1'], details: ['The server stays up until stopped. Authentication is required off loopback.', 'Set ACON_ACCESS_TEAM and ACON_ACCESS_AUD for Cloudflare Access, or ACON_TOKEN_FILE for bearer authentication.', 'The default host is 127.0.0.1 and port is 8787. ACON_PORT sets the port; ACON_ORIGINS supplies allowed origins.', 'ACON_READ_ONLY=1 or --read-only refuses console actions and writable principal tools; declared readOnly principal tools, snapshots, search and assets remain available.', 'ACON_AUDIT_VIEW=1 or --audit-view enables read-only Audit for verified person sessions on an authenticated node.', 'AGENTHUB_HOME defaults to ~/.agenthub and contains console plugins.'] },
   build: { summary: 'Build a static multi-node shell', usage: 'acon build --static --nodes <list> [--out <dir>]', description: 'Write a credential-free static multi-node shell.', flags: [flag('--static', 'Build the static shell'), flag('--nodes', 'Set exact node origins', 'LIST'), flag('--out', 'Set the output directory', 'DIR')], examples: ['acon build --static --nodes desk=https://node.example.com'], details: ['The --nodes list uses id=https://origin pairs, separated by commas for multiple nodes.', 'The output contains no credentials or plugin data. The default output directory is dist.'] },
   token: { summary: 'Create a bearer token file', usage: 'acon token new [--file <path>] [--force]', description: 'Write a private bearer token file and print its path.', flags: [flag('--file', 'Set the token file', 'PATH'), flag('--force', 'Replace an existing token')], examples: ['acon token new'], details: ['The default is $AGENTHUB_HOME/console/token; AGENTHUB_HOME defaults to ~/.agenthub.', 'The token file is created with mode 0600.'] },

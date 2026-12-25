@@ -57,6 +57,7 @@ From a development checkout, run `bun install` and use `bun bin/acon.js` in plac
 ```sh
 acon ui                       # opens the browser with a one-time link
 acon ui --no-open --json
+acon tui                      # operate the local Fleet from a terminal
 acon plugins                  # registered plugins and their hash check
 acon principal list           # safe metadata for server principals
 acon principal off <id>       # disable a principal
@@ -67,6 +68,7 @@ All commands, as `acon help` prints them:
 <!-- facts:commands -->
 ```text
   ui          Open a local console with a one-time link
+  tui         Open Fleet in the terminal
   serve       Run an authenticated resident console
   build       Build a static multi-node shell
   token       Create a bearer token file
@@ -83,6 +85,18 @@ All commands, as `acon help` prints them:
 The server listens on 127.0.0.1 only and exits 5 minutes after the last request. The link works once and expires after 60 seconds.
 
 Keys: `Cmd/Ctrl K` palette, `j`/`k` move, `Space` peek, `Enter` open, `1` primary answer, `2` second answer, `h` snooze for an hour, `?` all keys.
+
+### Fleet
+
+Open **Fleet** in the web sidebar or run `acon tui`. Both use the Hub plugin's registry, including projects outside the Agent Family. Check `acon plugins` for a verified `ahub` registration. The terminal uses the local registry under the same `AGENTHUB_HOME` as `acon ui`. To work on a server, run the command there. A static web shell combines its configured nodes and identifies each source.
+
+Search for a project or peer with `/`, move with the arrows or `j` and `k`, open details with Enter and return with Escape. Choose a web filter or cycle with `f` in the terminal. The visible inventory refreshes every 10 seconds. Use Refresh or terminal `r` to update it now. The attention filter includes unavailable projects, deliveries needing review, tasks in review and requested changes. A stale source retains its last rows with controls disabled. Running, busy, peer and queue totals exclude stale rows. Peer counts include offline peers reported by running projects.
+
+Select a peer in the detail view. Send a message (`m`), pause new deliveries (`p`) or resume (`u`). Resume can release a conductor hold. Use Propose task (`t`) to propose an implementation task to the project without assigning an owner. The preview identifies the source, project, running instance and recipient. In the terminal, enter the requested text and press Enter to confirm. The Hub may require a second confirmation. If the outcome is unknown, check the project before trying again. No action is retried automatically.
+
+Use `?` for terminal help and `q` to quit. Run `acon tui --read-only` to monitor without controls. Piped input or output and `acon tui --json` produce one read-only snapshot and exit. An unavailable source yields diagnostics and a nonzero exit. Repositories without a Hub registration can still be tracked in Dev Tracker.
+
+Run `node scripts/ui-check.mjs --fleet-only` with Playwright installed to exercise the browser workflow with the synthetic Hub fixture.
 
 ### Dev Tracker
 
