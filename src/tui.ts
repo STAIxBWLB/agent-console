@@ -1,5 +1,5 @@
 import { StringDecoder } from "node:string_decoder";
-import { actionsFor, filterRows, filters, type Fleet, type Preview, type Project, type Verb } from "../shell/fleet.js";
+import { actionsFor, filterRows, filters, textLimit, type Fleet, type Preview, type Project, type Verb } from "../shell/fleet.js";
 
 const esc = String.fromCharCode(27);
 const csi = esc + "[";
@@ -10,6 +10,7 @@ const help = [
   "Projects", "j/k or arrows   Move", "Enter   Inspect peers", "/   Search project or peer", "f   Cycle filter",
   "Project detail", "j/k or arrows   Select peer", "m   Message peer", "p   Pause peer", "u   Resume peer",
   "t   Propose task for project", "Enter   Preview draft", "Esc   Cancel or return",
+  "Bracketed paste is discarded. Type drafts and confirmations.",
   "r   Refresh (auto 10s)", "q   Quit   Ctrl-C/D   Exit",
 ];
 
@@ -45,10 +46,13 @@ interface Challenge {
 }
 
 /** Interactive branch only. Snapshot output and transport lifetime belong to the CLI. */
-export async function runTui(fleet: Fleet, input: NodeJS.ReadStream = process.stdin, output: NodeJS.WriteStream = process.stdout): Promise<void> {
+export async function runTui(fleet: Fleet, input: NodeJS.ReadStream = process.stdin, output: NodeJS.WriteStream = process.stdout,
+  afterRestore?: () => void): Promise<void> {
   let selected = "", peer = "", detail = false, query = "", filter = "all", note = "";
   let editor: "search" | "send" | "propose" | undefined, draft = "";
   let challenge: Challenge | undefined, showingHelp = false, scroll = 0;
+  const waiting = "Wait for refresh, then try again.";
+  const discarded = "Paste discarded. Type instead.";
   let reading = false, sending = false, closed = false, refreshFailed = false;
   const rows = () => filterRows(fleet.current.rows, editor === "search" ? draft : query, filter);
   const available = (row: Project) => row.stale || refreshFailed ? [] : actionsFor(row, peer);
@@ -90,6 +94,7 @@ export async function runTui(fleet: Fleet, input: NodeJS.ReadStream = process.st
         .flatMap(s => wrap(s, cols)) : help.flatMap(s => wrap(s, cols));
       scroll = Math.max(0, Math.min(scroll, body.length - 1));
       lines.push(p ? "REVIEW   Esc cancels" : "HELP   ? to close");
+      if (note === discarded) lines.push(note);
       return frame(body, scroll, p ? "Arrows scroll   Enter confirm" : "Arrows scroll   Esc back", p ? "Confirm  " + draft + "_" : "");
     }
 
@@ -151,7 +156,7 @@ export async function runTui(fleet: Fleet, input: NodeJS.ReadStream = process.st
     try {
       await fleet.refresh();
       if (closed) return;
-      if (refreshFailed) note = "";
+      if (refreshFailed || note === waiting) note = "";
       refreshFailed = false;
       if (editor !== "search") reconcile();
     } catch {
@@ -192,6 +197,7 @@ export async function runTui(fleet: Fleet, input: NodeJS.ReadStream = process.st
   }
 
   function key(value: string) {
+    if (note === discarded) note = "";
     const control = value.charCodeAt(0);
     const enter = value === "\r" || value === "\n";
     const arrow = value === up ? -1 : value === down ? 1 : 0;
@@ -222,7 +228,7 @@ export async function runTui(fleet: Fleet, input: NodeJS.ReadStream = process.st
         }
       } else if (value.length === 1 && (control === 127 || control === 8)) draft = [...draft].slice(0, -1).join("");
       else if (clean(value) === value) {
-        const limit = editor === "propose" ? 300 : 8000;
+        const limit = textLimit(editor ?? "send");
         if (draft.length + value.length > limit) {
           note = "Too long (max " + limit + "). Draft discarded.";
           challenge?.answer(false);
@@ -247,9 +253,10 @@ export async function runTui(fleet: Fleet, input: NodeJS.ReadStream = process.st
           const next = row.peers.findIndex(p => p.id === peer) + delta;
           peer = row.peers[next]?.id ?? peer;
         } else select(list[index + delta] ?? row);
-      } else if (row && detail && !reading && Object.hasOwn(commands, value)) {
+      } else if (row && detail && Object.hasOwn(commands, value)) {
         const verb = commands[value as keyof typeof commands];
-        if (!available(row).includes(verb)) note = "! Action unavailable for this target.";
+        if (reading) note = waiting;
+        else if (!available(row).includes(verb)) note = "! Action unavailable. Check peer state and permissions.";
         else if (verb === "send" || verb === "propose") { editor = verb; draft = note = ""; }
         else void execute(row, verb, "");
       }
@@ -269,6 +276,8 @@ export async function runTui(fleet: Fleet, input: NodeJS.ReadStream = process.st
     if (pasted || text.includes(pasteStart)) {
       pasted = text.lastIndexOf(pasteEnd) < Math.max(0, text.lastIndexOf(pasteStart));
       if (pasted) prefix = text.slice(-(pasteEnd.length - 1));
+      note = discarded;
+      draw();
       return;
     }
     const last = text.lastIndexOf(esc);
@@ -312,8 +321,10 @@ export async function runTui(fleet: Fleet, input: NodeJS.ReadStream = process.st
     for (const signal of signals) process.off(signal, finish);
     process.off("exit", restore);
     if (paused) input.pause();
-    input.setRawMode(raw);
-    output.write(csi + "?2004l" + csi + "0m" + csi + "?25h" + csi + "?1049l");
+    try {
+      input.setRawMode(raw);
+      output.write(csi + "?2004l" + csi + "0m" + csi + "?25h" + csi + "?1049l");
+    } finally { afterRestore?.(); }
   }
   try {
     input.setRawMode(true);

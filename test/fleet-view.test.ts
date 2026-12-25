@@ -1,7 +1,7 @@
 import { expect, test } from "bun:test";
 import { readFileSync } from "node:fs";
 import { runInNewContext } from "node:vm";
-import { createFleet, type Source } from "../shell/fleet.js";
+import { createFleet, textLimit, type Source } from "../shell/fleet.js";
 
 const shell = readFileSync(new URL("../shell/shell.js", import.meta.url), "utf8");
 
@@ -36,4 +36,25 @@ test("static Fleet reports unreachable nodes even before a manifest loads, witho
   expect(report.errors).toHaveLength(2);
   expect(report.errors.join(" ")).toContain("b:ahub");
   expect(report.errors.join(" ")).toContain("c:ahub");
+});
+
+test("compose blocks oversized drafts in place and counts trimmed text", async () => {
+  const view = readFileSync(new URL("../shell/fleet-view.js", import.meta.url), "utf8");
+  const operate = view.slice(view.indexOf("async function operate"), view.indexOf("function renderDetail"));
+  for (const [verb, limit] of [["send", 8000], ["propose", 300]] as const) {
+    const input = { setAttribute() {}, value: "x".repeat(limit + 1) };
+    const hint = { textContent: "" };
+    const checks: boolean[] = [];
+    await runInNewContext(operate + "\noperate({}, verb)", {
+      verb, submitting: false, active: true, generation: 1, readOnly: () => false, target: () => "",
+      labels: {}, h: (tag: string) => tag === "textarea" ? input : hint, meta: String, textLimit, result: {},
+      ask(_id: string, _title: string, _body: unknown[], _input: unknown, _label: string, valid: () => boolean) {
+        checks.push(valid(), input.value.length === limit + 1, hint.textContent.includes(String(limit)));
+        input.value = " " + input.value.slice(1) + " ";
+        checks.push(valid());
+        return false;
+      },
+    });
+    expect(checks).toEqual([false, true, true, true]);
+  }
 });

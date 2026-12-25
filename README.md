@@ -94,7 +94,7 @@ Search for a project or peer with `/`, move with the arrows or `j` and `k`, open
 
 Select a peer in the detail view. Send a message (`m`), pause new deliveries (`p`) or resume (`u`). Resume can release a conductor hold. Use Propose task (`t`) to propose an implementation task to the project without assigning an owner. The preview identifies the source, project, running instance and recipient. In the terminal, enter the requested text and press Enter to confirm. The Hub may require a second confirmation. If the outcome is unknown, check the project before trying again. No action is retried automatically.
 
-Use `?` for terminal help and `q` to quit. Run `acon tui --read-only` to monitor without controls. Piped input or output and `acon tui --json` produce one read-only snapshot and exit. An unavailable source yields diagnostics and a nonzero exit. Repositories without a Hub registration can still be tracked in Dev Tracker.
+Use `?` for terminal help and `q` to quit. Type drafts and confirmations directly. The terminal discards bracketed pastes. Run `acon tui --read-only` to monitor without controls. Piped input or output and `acon tui --json` produce one read-only snapshot and exit. An unavailable source yields diagnostics and a nonzero exit. Repositories without a Hub registration can still be tracked in Dev Tracker.
 
 Run `node scripts/ui-check.mjs --fleet-only` with Playwright installed to exercise the browser workflow with the synthetic Hub fixture.
 

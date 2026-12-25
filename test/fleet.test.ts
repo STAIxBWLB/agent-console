@@ -187,3 +187,52 @@ test("a late preflight cannot dispatch after navigation or revocation, or poll u
     expect(paths).toEqual(["/p/ahub/snapshot"]);
   }
 });
+
+test("unavailable Hub reports a safe cause and recovery instructions", async () => {
+  for (const reason of ["module changed\nrun ahub setup", ""]) {
+    const fleet = createFleet(() => [{ tool: "ahub", status: "stale", reason }], async () => listing([]));
+    expect((await fleet.refresh()).errors[0]).toContain(reason ? "module changed run ahub setup" : "acon plugins");
+  }
+});
+
+test("Fleet reports an invalid plugin directory in text and JSON", () => {
+  const dir = mkdtempSync(join(tmpdir(), "fleet-scan-"));
+  try {
+    mkdirSync(join(dir, "console"));
+    writeFileSync(join(dir, "console", "plugins"), "");
+    for (const flags of [[], ["--json"]]) {
+      const result = Bun.spawnSync([process.execPath, join(import.meta.dir, "../bin/acon.js"), "tui", ...flags],
+        { env: { AGENTHUB_HOME: dir, PATH: process.env.PATH }, stdin: "ignore", stdout: "pipe", stderr: "pipe" });
+      expect(result.exitCode).toBe(1);
+      const errors = flags.length ? JSON.parse(result.stdout.toString()).errors.join(" ") : result.stderr.toString();
+      expect(errors).toContain("plugin path is not a directory");
+      expect(errors).toContain("acon plugins");
+    }
+  } finally { rmSync(dir, { recursive: true, force: true }); }
+});
+
+test("interactive failures print diagnostics only after restoring the screen", async () => {
+  const dir = mkdtempSync(join(tmpdir(), "fleet-pty-"));
+  try {
+    const folder = join(dir, "console", "plugins"), module = join(dir, "plugin.ts");
+    mkdirSync(folder, { recursive: true, mode: 0o700 });
+    const code = readFileSync(join(import.meta.dir, "fixtures", "fleet-plugin.ts"), "utf8")
+      .replace("return { ok: true, projects };", 'throw new Error("fixture failure");');
+    writeFileSync(module, code, { mode: 0o600 });
+    const sha256 = createHash("sha256").update(code).digest("hex");
+    writeFileSync(join(folder, "ahub.json"), JSON.stringify({ api: 1, tool: "ahub", module, sha256 }), { mode: 0o600 });
+    let screen = "";
+    const child = Bun.spawn([process.execPath, join(import.meta.dir, "../bin/acon.js"), "tui"], {
+      env: { AGENTHUB_HOME: dir, PATH: process.env.PATH }, timeout: 4000,
+      terminal: { cols: 160, rows: 24, data(term, bytes) {
+        screen += Buffer.from(bytes).toString();
+        if (screen.includes("could not refresh")) term.write("q");
+      } },
+    });
+    try { expect(await child.exited).toBe(0); } finally { child.terminal?.close(); }
+    const restored = screen.indexOf("[?1049l");
+    expect(restored).toBeGreaterThan(0);
+    expect(screen.indexOf("fixture failure")).toBeGreaterThan(restored);
+    expect(screen).not.toContain("details are in System");
+  } finally { rmSync(dir, { recursive: true, force: true }); }
+}, 6000);

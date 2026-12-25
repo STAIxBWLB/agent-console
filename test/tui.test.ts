@@ -97,6 +97,7 @@ test("Fleet previews explicit targets, discards pasted submits and asks again on
     expect(ui.text).toContain("beta");
     expect(ui.text).toContain("hello");
     ui.key(esc + "[20", "0~yes", enter, esc + "[20", "1~");
+    expect(ui.text).toContain("Paste discarded");
     expect(writes).toHaveLength(0);
     expect(ui.text).toContain("REVIEW");
     ui.key("yes", enter, enter);
@@ -204,4 +205,19 @@ test("Fleet handles coalesced navigation, split UTF-8 and drafts without auto-co
     expect(ui.text).toContain("max 8000");
     expect(writes).toHaveLength(1);
   } finally { await ui.close(); }
+});
+
+test("actions during refresh explain the wait without dispatching", async () => {
+  const gate = Promise.withResolvers<void>();
+  let reads = 0;
+  const ui = terminal(model(async () => {
+    if (++reads > 1) await gate.promise;
+    return { status: 200, data: { projects: [project] } };
+  }));
+  try {
+    await settle();
+    ui.key(enter, "r", "p");
+    expect(ui.text).toContain("Wait for refresh");
+    expect(reads).toBe(2);
+  } finally { gate.resolve(); await ui.close(); }
 });

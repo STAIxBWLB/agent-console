@@ -72,11 +72,15 @@ export function actionsFor(row, peer) {
     && (verb === "send" || verb === (p.state === "paused" ? "resume" : "pause"))));
 }
 
-export function createFleet(tools, post) {
+export function textLimit(verb) {
+  return verb === "propose" ? 300 : 8000;
+}
+
+export function createFleet(tools, post, scanError) {
   let current = inventory([], [], 0), reading, executing = false;
   const sources = () => tools().filter((s) => (s.rawTool ?? s.tool) === "ahub");
   async function readSource(source) {
-    if (source.status !== "ready") throw new Error("Hub is " + source.status);
+    if (source.status !== "ready") throw new Error("Hub is " + source.status + (clean(source.reason) ? ": " + clean(source.reason) : ""));
     const { status, data } = await post("/p/" + source.tool + "/snapshot", { panel: "board" }, { "X-Acon-Fresh": "1" });
     if (status !== 200 || data?.ok === false || !Array.isArray(data?.projects))
       throw new Error(clean(data?.error) || "Hub listing unavailable");
@@ -88,7 +92,7 @@ export function createFleet(tools, post) {
   async function read() {
     const pending = sources();
     const rows = [], errors = [];
-    if (!pending.length) errors.push("No Hub source. Check acon plugins and register the Hub plugin.");
+    if (!pending.length) errors.push(scanError ? clean(scanError) + ". Check acon plugins." : "No Hub source. Check acon plugins and register the Hub plugin.");
     // Bound fan-out even in a static shell with many nodes.
     async function worker() {
       while (pending.length) {
@@ -99,7 +103,7 @@ export function createFleet(tools, post) {
           if (live?.status !== "ready" || live.readOnly !== source.readOnly) throw new Error("Hub source changed");
           rows.push(...batch);
         } catch (error) {
-          errors.push(source.tool + ": " + (clean(error?.message) || "Hub listing unavailable"));
+          errors.push(clean(source.tool) + ": " + (clean(error?.message) || "Hub listing unavailable") + ". Check acon plugins.");
           for (const row of current.rows) if (row.tool === source.tool)
             rows.push({ ...row, stale: true, actions: [], reasons: ["Stale listing"] });
         }
@@ -118,8 +122,9 @@ export function createFleet(tools, post) {
     const fail = (message) => ({ ok: false, message });
     if (executing) return fail("Finish the current action first.");
     const body = text.trim();
-    if (verb === "send" && (!body || body.length > 8000)) return fail("Enter a message of 1 to 8000 characters.");
-    if (verb === "propose" && (!body || body.length > 300)) return fail("Enter a title of 1 to 300 characters.");
+    const limit = textLimit(verb);
+    if ((verb === "send" || verb === "propose") && (!body || body.length > limit))
+      return fail("Enter a " + (verb === "send" ? "message" : "title") + " of 1 to " + limit + " characters.");
     const valid = (rows) => {
       const live = rows.find((r) => r.key === row.key);
       return live && live.name === row.name && live.id === row.id && live.instanceId === row.instanceId
@@ -158,7 +163,7 @@ export function createFleet(tools, post) {
           return { ok: true, message: clean(data.message) || clean(data.text) || verb + " accepted by " + target };
         if (!step && result.status === 200 && data?.needsConfirm === true && id(data.confirmToken) && Array.isArray(data.preview)) {
           if (data.confirmText !== undefined && (!id(data.confirmText) || data.confirmText.length > 256))
-            return fail("Invalid confirmation challenge.");
+            return fail("Invalid confirmation challenge. Cancel and check acon plugins before trying again.");
           preview = { ...preview, title: clean(data.verb) || verb,
             text: [preview.text, ...data.preview, ...(data.warnings ?? []), ...(data.changes ?? []).map((c) => [c.op, c.target, c.note].filter(Boolean).join(" "))].filter(Boolean).join("\n"),
             confirmText: data.confirmText };
@@ -167,7 +172,7 @@ export function createFleet(tools, post) {
         }
         if (!result.status || result.status >= 500 || data?.indeterminate || data?.unconfirmed
           || /^(no answer from the hub within [0-9]+ s|hub connection closed)$/.test(data?.error)) break;
-        return fail(clean(data?.error) || "Action refused. Check the target and preview again.");
+        return fail((clean(data?.error) || "Action refused") + ". Check the target and preview again.");
       }
     } catch { /* The connection may have dropped after the request was dispatched. */ }
     finally { executing = false; }

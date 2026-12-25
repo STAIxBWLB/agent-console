@@ -3,7 +3,7 @@ import type { startServer } from "./server.ts";
 
 // Use the same short-lived loopback session and action handler as acon ui.
 // Keep both the single-use ticket and its cookie inside this process.
-export async function localFleet(server: ReturnType<typeof startServer>, readOnly: boolean) {
+export async function localFleet(server: ReturnType<typeof startServer>, readOnly: boolean, scanError?: string) {
   const base = { "Content-Type": "application/json", Origin: server.origin };
   async function login() {
     const ticket = new URL(server.issue()).hash.slice(1);
@@ -11,7 +11,7 @@ export async function localFleet(server: ReturnType<typeof startServer>, readOnl
       method: "POST", headers: base, body: JSON.stringify({ ticket }), redirect: "error", signal: AbortSignal.timeout(5000),
     });
     const cookie = session.headers.get("set-cookie")?.split(";", 1)[0];
-    if (!session.ok || !cookie) throw new Error("Could not open a local Fleet session.");
+    if (!session.ok || !cookie) throw new Error("Could not open a local Fleet session. Restart acon tui.");
     return cookie;
   }
   let cookie = await login();
@@ -28,10 +28,13 @@ export async function localFleet(server: ReturnType<typeof startServer>, readOnl
       cookie = await login();
       response = await request();
     }
-    return { status: response.status, data: await response.json() };
+    const data = await response.json();
+    if (typeof data?.error === "string")
+      data.error = data.error.replace("details are in System", "see stderr after exiting Fleet");
+    return { status: response.status, data };
   };
   const { status, data } = await post("/tools", {});
-  if (status !== 200 || !Array.isArray(data?.tools)) throw new Error("Could not read the console tool list.");
+  if (status !== 200 || !Array.isArray(data?.tools)) throw new Error("Could not read the console tool list. Check acon plugins.");
   const sources = (data.tools as Source[]).map((s) => ({ ...s, readOnly: readOnly || data.readOnly === true }));
-  return createFleet(() => sources, post);
+  return createFleet(() => sources, post, scanError);
 }

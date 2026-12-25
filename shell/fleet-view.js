@@ -1,5 +1,5 @@
 // Browser adapter for the same registry, targeting and previews as the terminal.
-import { actionsFor, filterRows, filters } from "./fleet.js";
+import { actionsFor, filterRows, filters, textLimit } from "./fleet.js";
 
 const labels = { send: "Message", pause: "Pause", resume: "Resume", propose: "Propose task" };
 const filterLabels = { all: "All", attention: "Needs attention", running: "Running", busy: "Busy", stopped: "Stopped", unavailable: "Unavailable" };
@@ -77,7 +77,14 @@ export function createFleetView(root, { h, icon, readOnly, fleet }) {
       if (verb === "send" || verb === "propose") {
         const input = h("textarea", { rows: 5, "aria-label": verb === "send" ? "Message" : "Task proposal",
           placeholder: verb === "send" ? "Write a direct message" : "Enter a task title", required: true });
-        if (!await ask("fleet-compose", labels[verb], [meta(describe), input], input, "Preview", () => Boolean(input.value.trim()))) return;
+        const limit = textLimit(verb);
+        const hint = h("span", { id: "fleet-limit", role: "status" });
+        input.setAttribute("aria-describedby", "fleet-limit");
+        if (!await ask("fleet-compose", labels[verb], [meta(describe), input, hint], input, "Preview", () => {
+          const length = input.value.trim().length;
+          hint.textContent = (length > limit ? "Too long. " : "") + length + " / " + limit + " characters";
+          return length > 0 && length <= limit;
+        })) return;
         text = input.value;
       }
       if (!current()) return;
