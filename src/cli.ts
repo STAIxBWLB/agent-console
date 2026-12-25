@@ -460,6 +460,46 @@ export async function main(argv: string[]): Promise<number> {
     return scan.error ? EXIT.fail : EXIT.ok;
   }
   const log = (line: string) => output.diagnostic(`acon: ${line}`);
+  if (command === "tui") {
+    const interactive = process.stdin.isTTY && process.stdout.isTTY && !flags.has("--json");
+    let diagnostics: string[] | undefined;
+    const fleetLog = (line: string) => {
+      if (!diagnostics) return log(line);
+      diagnostics.push(line);
+      // Keep the most recent failures bounded across automatic refreshes.
+      if (diagnostics.length > 100) diagnostics.shift();
+    };
+    const plugins = await loadPlugins({ ...scan, entries: scan.entries.filter((e) => e.tool === "ahub") }, { home, log });
+    let session: ReturnType<typeof startServer> | undefined;
+    try {
+      session = startServer({ plugins, pluginsDir: scan.dir, version: pkg.version, log: fleetLog, idleMs: false });
+      const { localFleet } = await import("./fleet-client.ts");
+      const fleet = await localFleet(session, !interactive || flags.has("--read-only") || process.env.ACON_READ_ONLY === "1", scan.error);
+      if (interactive) {
+        const { runTui } = await import("./tui.ts");
+        diagnostics = [];
+        await runTui(fleet, process.stdin, process.stdout, () => {
+          for (const line of diagnostics ?? []) log(line);
+          diagnostics = undefined;
+          if (scan.error) output.warning(scan.error, "acon plugins");
+        });
+        return EXIT.ok;
+      }
+      const snapshot = await fleet.refresh();
+      if (flags.has("--json")) output.json(snapshot);
+      else {
+        for (const error of snapshot.errors) output.error(error);
+        const t = snapshot.totals;
+        output.line(`Fleet  ${t.running}/${t.projects} running  ${t.busy}/${t.peers} busy  ${t.attention} need attention`);
+        for (const row of snapshot.rows) {
+          output.line([row.name, row.id, row.state, row.peers.map((p) => p.id + "=" + p.state).join(" "), ...row.reasons].filter(Boolean).join("  "));
+        }
+      }
+      return snapshot.errors.length ? EXIT.fail : EXIT.ok;
+    } catch (error) {
+      return fail((error as Error).message, EXIT.fail, "acon help tui");
+    } finally { await session?.stop(); }
+  }
   const plugins = await loadPlugins(scan, { home, log });
   const { pets, problems: petProblems } = loadPets(petDirs(home));
   const { packs: assetPacks, problems: assetProblems } = loadAssetPacks([join(home, "console", "assets")]);

@@ -27,15 +27,16 @@ import { runSpaceTracker } from "./ui-check-space-tracker.mjs";
 import { runStaticCheck } from "./ui-check-static.mjs";
 
 const root = resolve(dirname(fileURLToPath(import.meta.url)), "..");
-const options = { output: resolve("ui-check"), baseline: null, forceOverflow: false, staticOnly: false, shellDefectsOnly: false, governorOnly: false, devTrackerOnly: false, flowCanvasOnly: false, paletteOnly: false, railIconsOnly: false, spaceMotionOnly: false, spaceViewsOnly: false, queuesOnly: false, loginOnly: false, visualOnly: false, artRoot: null };
+const options = { output: resolve("ui-check"), baseline: null, forceOverflow: false, staticOnly: false, shellDefectsOnly: false, governorOnly: false, devTrackerOnly: false, fleetOnly: false, flowCanvasOnly: false, paletteOnly: false, railIconsOnly: false, spaceMotionOnly: false, spaceViewsOnly: false, queuesOnly: false, loginOnly: false, visualOnly: false, artRoot: null };
 for (let i = 2; i < process.argv.length; i += 1) {
   const arg = process.argv[i];
   if (arg === "--help") {
-    console.log("Usage: node scripts/ui-check.mjs [--output DIR] [--baseline report.json] [--force-overflow] [--shell-defects-only] [--governor-only] [--dev-tracker-only] [--flow-canvas-only] [--palette-only] [--rail-icons-only] [--space-motion-only] [--space-views-only] [--space-tracker-only] [--queues-only] [--static-only] [--login-only] [--visual-only] [--art-root DIR]\n--login-only runs the bearer /login matrix (#65) only.\n--dev-tracker-only runs the local Dev Tracker board and table matrix (#182) only.\n--space-tracker-only runs the Space Tracker matrix (#124) only.\n--space-motion-only runs the single Space motion/regression context instead of the full matrix.\nEnvironment: PLAYWRIGHT_MODULE (absolute package path), PLAYWRIGHT_EXECUTABLE_PATH, BUN_BIN");
+    console.log("Usage: node scripts/ui-check.mjs [--output DIR] [--baseline report.json] [--force-overflow] [--shell-defects-only] [--governor-only] [--dev-tracker-only] [--fleet-only] [--flow-canvas-only] [--palette-only] [--rail-icons-only] [--space-motion-only] [--space-views-only] [--space-tracker-only] [--queues-only] [--static-only] [--login-only] [--visual-only] [--art-root DIR]\n--login-only runs the bearer /login matrix (#65) only.\n--dev-tracker-only runs the local Dev Tracker board and table matrix (#182) only.\n--space-tracker-only runs the Space Tracker matrix (#124) only.\n--space-motion-only runs the single Space motion/regression context instead of the full matrix.\nEnvironment: PLAYWRIGHT_MODULE (absolute package path), PLAYWRIGHT_EXECUTABLE_PATH, BUN_BIN");
     process.exit(0);
   }
   if (arg === "--static-only") options.staticOnly = true;
   else if (arg === "--shell-defects-only") options.shellDefectsOnly = true;
+  else if (arg === "--fleet-only") options.fleetOnly = true;
   else if (arg === "--dev-tracker-only") options.devTrackerOnly = true;
   else if (arg === "--governor-only") options.governorOnly = true;
   else if (arg === "--flow-canvas-only") options.flowCanvasOnly = true;
@@ -53,7 +54,7 @@ for (let i = 2; i < process.argv.length; i += 1) {
   else throw new Error(`Unknown or incomplete argument: ${arg}`);
 }
 
-if ([options.shellDefectsOnly, options.governorOnly, options.devTrackerOnly, options.flowCanvasOnly, options.paletteOnly, options.railIconsOnly, options.spaceMotionOnly, options.spaceViewsOnly, options.staticOnly, options.loginOnly, options.visualOnly, options.queuesOnly].filter(Boolean).length > 1) throw new Error("Choose only one focused probe mode");
+if ([options.fleetOnly, options.shellDefectsOnly, options.governorOnly, options.devTrackerOnly, options.flowCanvasOnly, options.paletteOnly, options.railIconsOnly, options.spaceMotionOnly, options.spaceViewsOnly, options.spaceTrackerOnly, options.staticOnly, options.loginOnly, options.visualOnly, options.queuesOnly].filter(Boolean).length > 1) throw new Error("Choose only one focused probe mode");
 if (options.artRoot && !options.spaceViewsOnly) throw new Error("--art-root requires --space-views-only");
 
 if (options.visualOnly && options.forceOverflow) throw new Error("--force-overflow has no overflow control in --visual-only; remove --force-overflow or choose a probe that checks overflow");
@@ -147,6 +148,7 @@ function fixturePanel(host) {
 
 function serverSource(home) {
   return `import { startServer } from ${JSON.stringify(pathToFileURL(join(root, "src", "server.ts")).href)};
+import fleetPlugin from ${JSON.stringify(pathToFileURL(join(root, "test", "fixtures", "fleet-plugin.ts")).href)};
 import { createDemoPlugin } from ${JSON.stringify(pathToFileURL(join(root, "test", "fixtures", "demo-plugin.ts")).href)};
 import { trackerFixture } from ${JSON.stringify(pathToFileURL(join(root, "scripts", "ui-check-dev-tracker.mjs")).href)};
 import { fixtureGovernor } from ${JSON.stringify(pathToFileURL(join(root, "test", "fixtures", "govern", "plugin.ts")).href)};
@@ -197,6 +199,12 @@ return {tool,file:"ui-check-fixture.json",status:"ready",manifest:plugin.manifes
 async function makeServer(packed) {return startServer({plugins:[await entry("demo"),await entry("echo")],pets,petProblems,assetPacks:packed?assetPacks:[],assetProblems,version:"ui-check",home,pluginsDir:home,log:()=>{},idleMs:15*60*1000});}
 const server = await makeServer(true);
 const fallback = await makeServer(false);
+let fleet;
+async function fleetTicket() {
+  fleet ??= startServer({ plugins:[{ tool:"ahub", file:"fleet-fixture", status:"ready", manifest:fleetPlugin.manifest,
+    provider:await fleetPlugin.open({ home, log:()=>{} }) }], version:"ui-check", home, pluginsDir:home, log:()=>{}, idleMs:false });
+  emit(fleet);
+}
 let tracker;
 async function trackerTicket() {
   tracker ??= await trackerFixture(join(home, "dev-tracker"));
@@ -215,8 +223,8 @@ async function governorTicket() {
 const emit = (source=server) => console.log(JSON.stringify({url:source.issue(),origin:source.origin}));
 emit();
 let input="";
-process.stdin.on("data",(chunk)=>{input+=chunk.toString();let end;while((end=input.indexOf("\\n"))>=0){const line=input.slice(0,end);input=input.slice(end+1);if(line==="ticket")emit();else if(line==="fallback")emit(fallback);else if(line==="governor")void governorTicket();else if(line==="tracker")void trackerTicket();}});
-for (const signal of ["SIGTERM","SIGINT"]) process.on(signal,()=>{void Promise.all([server.stop(),fallback.stop(),governor?.stop(),tracker?.stop()]).finally(()=>process.exit(0));});`;
+process.stdin.on("data",(chunk)=>{input+=chunk.toString();let end;while((end=input.indexOf("\\n"))>=0){const line=input.slice(0,end);input=input.slice(end+1);if(line==="ticket")emit();else if(line==="fallback")emit(fallback);else if(line==="governor")void governorTicket();else if(line==="fleet")void fleetTicket();else if(line==="tracker")void trackerTicket();}});
+for (const signal of ["SIGTERM","SIGINT"]) process.on(signal,()=>{void Promise.all([server.stop(),fallback.stop(),governor?.stop(),fleet?.stop(),tracker?.stop()]).finally(()=>process.exit(0));});`;
 }
 
 let child;
@@ -243,7 +251,7 @@ async function cleanup() {
 for (const signal of ["SIGINT", "SIGTERM"]) process.once(signal, () => { void cleanup().finally(() => process.exit(signal === "SIGINT" ? 130 : 143)); });
 
 const report = {
-  schema: 1, mode: options.governorOnly ? "governor-only" : options.devTrackerOnly ? "dev-tracker-only" : options.staticOnly ? "static-only" : options.loginOnly ? "login-only" : options.spaceMotionOnly ? "space-motion-only" : options.queuesOnly ? "queues-only" : "full", startedAt: new Date().toISOString(), matrix: { widths: [375, 768, 1024, 1440], themes: ["light", "dark"], textPercent: [100, 200] },
+  schema: 1, mode: options.fleetOnly ? "fleet-only" : options.governorOnly ? "governor-only" : options.devTrackerOnly ? "dev-tracker-only" : options.staticOnly ? "static-only" : options.loginOnly ? "login-only" : options.spaceMotionOnly ? "space-motion-only" : options.queuesOnly ? "queues-only" : "full", startedAt: new Date().toISOString(), matrix: { widths: [375, 768, 1024, 1440], themes: ["light", "dark"], textPercent: [100, 200] },
   supplementalMatrix: { widths: [320], themes: ["light", "dark"], textPercent: [100], view: "space-fallback" },
   miniPopout: { width: 320, height: 440, themes: ["light", "dark"], textPercent: [100, 200] }, miniFallback: { width: 375, theme: "light", textPercent: 100, pet: "off", pack: false },
   forceOverflow: options.forceOverflow, baseline: options.baseline, captures: [], findings: [], spaceChecks: [], workerChecks: [],
@@ -269,7 +277,7 @@ async function startFixture(env) {
   });
   const first = await next();
   let initial = first;
-  return async (fallback = false) => { if (initial && !fallback) { const value = initial; initial = null; return value; } child.stdin.write((fallback === "tracker" || fallback === "governor" ? fallback : fallback ? "fallback" : "ticket") + "\n"); return next(); };
+  return async (fallback = false) => { if (initial && !fallback) { const value = initial; initial = null; return value; } child.stdin.write((fallback === "fleet" || fallback === "tracker" || fallback === "governor" ? fallback : fallback ? "fallback" : "ticket") + "\n"); return next(); };
 }
 
 async function settle(page) {
@@ -552,6 +560,49 @@ async function capture(page, scenario, view, extra = [], caret = "hide") {
   await page.screenshot({ path: join(options.output, screenshot), fullPage: true, caret });
   report.captures.push(entry);
   report.findings.push(...findings.map((finding) => ({ capture: key, ...finding })));
+}
+
+async function runFleet(ticket) {
+  for (const width of report.matrix.widths) for (const theme of report.matrix.themes) for (const textPercent of report.matrix.textPercent) {
+    const scenario = { width, theme, textPercent };
+    const context = await browser.newContext({ viewport: { width, height: 950 }, hasTouch: true, colorScheme: theme });
+    const page = await context.newPage(), findings = [];
+    page.setDefaultTimeout(8000);
+    page.on("pageerror", (error) => findings.push({ kind: "fleet-error", detail: error.message }));
+    try {
+      await page.goto((await ticket("fleet")).url);
+      await page.locator('#areas a[href="#/local/fleet"]').click();
+      await page.locator(".fleet-project").first().waitFor();
+      await page.evaluate(({ textPercent, force }) => {
+        document.documentElement.style.fontSize = textPercent + "%";
+        if (force) { const bad = document.createElement("div"); bad.style.width = "200vw"; bad.style.height = "1px"; document.body.append(bad); }
+      }, { textPercent, force: options.forceOverflow });
+      await capture(page, scenario, "fleet", findings);
+      const search = page.locator("#fleet-search");
+      await search.fill("operator");
+      await search.press("Enter");
+      await page.locator(".fleet-detail h2", { hasText: "riverside" }).waitFor();
+      await page.locator('[data-peer="operator"][data-verb="send"]').click();
+      await page.locator("#fleet-compose textarea").fill("Review the smoke tests");
+      await page.locator("#fleet-compose .primary").click();
+      const preview = page.locator("#fleet-confirm");
+      await preview.waitFor();
+      if (!(await preview.textContent()).includes("run-two")) findings.push({ kind: "fleet-target", detail: "Missing target instance" });
+      await capture(page, scenario, "fleet-preview", findings);
+      await preview.locator(".primary").click();
+      await page.locator("#fleet-confirm pre", { hasText: "signed-in operator" }).waitFor();
+      await preview.locator(".primary").click();
+      const changed = preview.locator("pre", { hasText: "Updated delivery plan" });
+      await changed.waitFor();
+      const text = await changed.textContent();
+      if (!text.includes("Something changed since the preview. Review it again.") || !text.includes("Review the smoke tests")
+          || text.includes("signed-in operator") || !await preview.locator(".primary").isDisabled())
+        findings.push({ kind: "fleet-drift", detail: "Changed preview did not replace the old challenge or require fresh confirmation" });
+      await preview.locator("input").fill("send");
+      await preview.locator(".primary").click();
+      await page.locator(".fleet-result", { hasText: "Accepted send on p2" }).waitFor();
+    } finally { await context.close(); }
+  }
 }
 
 async function runQueues(ticket) {
@@ -1106,7 +1157,7 @@ async function runGovernor(ticket) {
 
 async function runRailIcons(ticket) {
   const tools = { ahub: "Agent Hub", amem: "Memory", vmem: "Vault", adec: "Decisions", ares: "Research", arev: "Agent Review" };
-  const expected = ["Inbox", ...Object.values(tools), "Space", "Queues", "Audit", "System"].sort();
+  const expected = ["Inbox", "Fleet", ...Object.values(tools), "Space", "Queues", "Audit", "System"].sort();
   for (const { width, theme } of [{ width: 1440, theme: "light" }, { width: 1440, theme: "dark" }, { width: 768, theme: "light" }]) {
     const context = await browser.newContext({ viewport: { width, height: 640 }, colorScheme: theme, reducedMotion: "reduce" });
     const page = await context.newPage();
@@ -1142,7 +1193,7 @@ async function runRailIcons(ticket) {
       if (areas.map(({ label }) => label).sort().join() !== expected.join() ||
           areas.some(({ paths, stroke }) => paths === "[]" || !stroke) ||
           new Set(areas.map(({ paths }) => paths)).size !== expected.length) {
-        findings.push({ kind: "rail-icons", detail: `Expected all eleven fixture areas with distinct currentColor outlines: ${JSON.stringify(areas)}` });
+        findings.push({ kind: "rail-icons", detail: `Expected all twelve fixture areas with distinct currentColor outlines: ${JSON.stringify(areas)}` });
       }
       const screenshot = `${key}.png`;
       await page.getByRole("navigation", { name: "Areas" }).screenshot({ path: join(options.output, screenshot) });
@@ -2182,7 +2233,7 @@ try {
   process.env.TMPDIR = env.TMPDIR;
   browser = await chromium.launch({ headless: true, env, ...(process.env.PLAYWRIGHT_EXECUTABLE_PATH ? { executablePath: process.env.PLAYWRIGHT_EXECUTABLE_PATH } : {}) });
   report.browserVersion = browser.version();
-  const focused = options.shellDefectsOnly || options.governorOnly || options.devTrackerOnly || options.flowCanvasOnly || options.paletteOnly || options.railIconsOnly || options.staticOnly || options.spaceMotionOnly || options.spaceViewsOnly || options.spaceTrackerOnly || options.loginOnly || options.visualOnly || options.queuesOnly;
+  const focused = options.fleetOnly || options.shellDefectsOnly || options.governorOnly || options.devTrackerOnly || options.flowCanvasOnly || options.paletteOnly || options.railIconsOnly || options.staticOnly || options.spaceMotionOnly || options.spaceViewsOnly || options.spaceTrackerOnly || options.loginOnly || options.visualOnly || options.queuesOnly;
   if (!focused) {
     await runPanelWorker(ticket);
     for (const width of report.matrix.widths) for (const theme of report.matrix.themes) for (const textPercent of report.matrix.textPercent) await runScenario(ticket, { width, theme, textPercent });
@@ -2191,6 +2242,7 @@ try {
     for (const theme of report.miniPopout.themes) for (const textPercent of report.miniPopout.textPercent) await runMini(ticket, { width: report.miniPopout.width, theme, textPercent }, "mini-popout", report.miniPopout.height, true);
     await runMini(ticket, { width: 375, theme: "light", textPercent: 100 }, "mini-fallback", 1000, false);
   }
+  if (!focused || options.fleetOnly) await runFleet(ticket);
   if (!focused || options.governorOnly) await runGovernor(ticket);
   if (!focused || options.devTrackerOnly) await runDevTracker({ browser, ticket, report, capture, forceOverflow: options.forceOverflow });
   if (!focused || options.paletteOnly) await runPaletteChecks(ticket);

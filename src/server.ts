@@ -32,7 +32,8 @@ export interface ServerOptions {
   assetPacks?: AssetPack[];
   assetProblems?: string[];
   now?: () => number;
-  idleMs?: number;
+  /** false when an interactive terminal owns shutdown, including long-lived drafts. */
+  idleMs?: number | false;
   /** Limit for one provider call; 30 s by default. */
   callMs?: number;
   onIdle?: () => void;
@@ -107,7 +108,7 @@ export function startServer(options: ServerOptions) {
   const log = options.log ?? ((line: string) => console.error(`acon: ${line}`));
   const startedAt = new Date(now()).toISOString();
   const serve = options.serve;
-  const shell = { "/": ["index.html", "text/html; charset=utf-8"], "/shell.js": ["shell.js", "text/javascript; charset=utf-8"], "/snapshot-headers.js": ["snapshot-headers.js", "text/javascript; charset=utf-8"], "/queues.js": ["queues.js", "text/javascript; charset=utf-8"], "/space.js": ["space.js", "text/javascript; charset=utf-8"], "/space-team.js": ["space-team.js", "text/javascript; charset=utf-8"], "/space-board.js": ["space-board.js", "text/javascript; charset=utf-8"], "/space-tracker.js": ["space-tracker.js", "text/javascript; charset=utf-8"], "/space-flow.js": ["space-flow.js", "text/javascript; charset=utf-8"], "/space-flow-canvas.js": ["space-flow-canvas.js", "text/javascript; charset=utf-8"], "/space-view.js": ["space-view.js", "text/javascript; charset=utf-8"], "/space3d.js": ["space3d.js", "text/javascript; charset=utf-8"], "/shell.css": ["shell.css", "text/css; charset=utf-8"], "/icon.svg": ["icon.svg", "image/svg+xml"] } as const;
+  const shell = { "/": ["index.html", "text/html; charset=utf-8"], "/shell.js": ["shell.js", "text/javascript; charset=utf-8"], "/snapshot-headers.js": ["snapshot-headers.js", "text/javascript; charset=utf-8"], "/queues.js": ["queues.js", "text/javascript; charset=utf-8"], "/fleet.js": ["fleet.js", "text/javascript; charset=utf-8"], "/fleet-view.js": ["fleet-view.js", "text/javascript; charset=utf-8"], "/space.js": ["space.js", "text/javascript; charset=utf-8"], "/space-team.js": ["space-team.js", "text/javascript; charset=utf-8"], "/space-board.js": ["space-board.js", "text/javascript; charset=utf-8"], "/space-tracker.js": ["space-tracker.js", "text/javascript; charset=utf-8"], "/space-flow.js": ["space-flow.js", "text/javascript; charset=utf-8"], "/space-flow-canvas.js": ["space-flow-canvas.js", "text/javascript; charset=utf-8"], "/space-view.js": ["space-view.js", "text/javascript; charset=utf-8"], "/space3d.js": ["space3d.js", "text/javascript; charset=utf-8"], "/shell.css": ["shell.css", "text/css; charset=utf-8"], "/icon.svg": ["icon.svg", "image/svg+xml"] } as const;
   const files: Record<string, { body: string; type: string; frame?: true; worker?: true }> = Object.fromEntries(Object.entries(shell).map(([path, [name, type]]) => [path, { body: asset(name), type }]));
   files["/panel-worker.js"] = { body: asset("panel-worker.js"), type: "text/javascript; charset=utf-8", worker: true };
   // Sandboxed visual frame: fixed files only, served with FRAME_CSP and framable by the console itself.
@@ -593,13 +594,14 @@ export function startServer(options: ServerOptions) {
   };
   /** True when no request arrived for idleMs; then the server stops and onIdle runs. */
   const checkIdle = () => {
-    if (serve || stopped || now() - lastSeen < idleMs) return false;
+    if (serve || stopped || idleMs === false || now() - lastSeen < idleMs) return false;
     void stop().finally(() => options.onIdle?.());
     return true;
   };
   // One timer, re-armed on every request, fires exactly idleMs after the last one.
   let timer: ReturnType<typeof setTimeout> | undefined;
   function armIdle() {
+    if (idleMs === false) return;
     clearTimeout(timer);
     timer = setTimeout(() => { if (!checkIdle()) armIdle(); }, Math.max(0, idleMs - (now() - lastSeen)));
   }

@@ -1,4 +1,6 @@
 // acon shell (H0). Vanilla ES module under a strict CSP: no inline code, and data is rendered as text, never as markup.
+import { createFleet } from "./fleet.js";
+import { createFleetView } from "./fleet-view.js";
 import { createQueuesView } from "./queues.js";
 import { snapshotHeaders } from "./snapshot-headers.js";
 import { ICONS as TABLER } from "./vendor/icons/icons.js";
@@ -13,7 +15,7 @@ const PING_MS = 60000;
 const SNOOZE_MS = 60 * 60 * 1000;
 const VENDOR = {
   inbox: "inbox", agents: "terminal-2", memory: "stack-2", vault: "book-2", system: "adjustments-horizontal", box: "box", you: "user",
-  space: "users-group", queues: "list-check", audit: "history", decisions: "route", research: "flask", reviews: "checklist",
+  fleet: "box", space: "users-group", queues: "list-check", audit: "history", decisions: "route", research: "flask", reviews: "checklist",
   review: "check", candidate: "plus", alert: "alert-triangle", close: "x", go: "arrow-right", search: "search", popout: "external-link",
 };
 // Shell icon names stay the public manifest names (src/contract.ts); paths come from vendored Tabler outline, except the acon mark.
@@ -966,7 +968,7 @@ let staticTransport = null;
 const pinnedRefs = new Map();
 const pluginPath = (path) => staticTransport ? staticTransport.resource(path, pinnedRefs) : path.replace(/^\/p\/([a-z][a-z0-9-]{1,15})\//, (whole, id) => (pinnedRefs.has(id) ? `/p/${pinnedRefs.get(id)}/` : whole));
 
-async function post(path, body = {}, requestHeaders = {}) {
+async function post(path, body = {}, requestHeaders = {}, signal) {
   if (staticTransport) {
     state.lastRequest = Date.now();
     const response = await staticTransport.post(path, body, pinnedRefs, requestHeaders);
@@ -977,8 +979,9 @@ async function post(path, body = {}, requestHeaders = {}) {
   state.lastRequest = Date.now();
   let res;
   try {
-    res = await fetch(path, { method: "POST", headers: { "Content-Type": "application/json", ...requestHeaders }, body: JSON.stringify(body), credentials: "same-origin", cache: "no-store" });
+    res = await fetch(path, { signal, method: "POST", headers: { "Content-Type": "application/json", ...requestHeaders }, body: JSON.stringify(body), credentials: "same-origin", cache: "no-store" });
   } catch {
+    if (signal?.aborted) return { status: 0, data: { ok: false, error: "Request timed out." } };
     state.offline = true;
     renderLive();
     return { status: 0, data: { ok: false, error: "The console server is not reachable." } };
@@ -986,7 +989,9 @@ async function post(path, body = {}, requestHeaders = {}) {
   state.offline = false;
   state.lastOk = Date.now();
   let data = null;
-  try { data = await res.json(); } catch { /* non-JSON error body */ }
+  try { data = await res.json(); } catch {
+    if (signal && res.ok) return { status: 0, data: { ok: false, error: "Incomplete response." } };
+  }
   if (res.status === 401 && path !== "/session") endSession("This console session ended.");
   return { status: res.status, data: data ?? { ok: false, error: `HTTP ${res.status}` },
     headers: snapshotHeaders(res) };
@@ -1047,6 +1052,7 @@ function parseRoute() {
   if (!m) return { area: "inbox", params: {} };
   const params = Object.fromEntries(new URLSearchParams(m[4] ?? ""));
   if (m[1] !== NODE) return { area: "inbox", params: {} };
+  if (m[2] === "~fleet" || (m[2] === "fleet" && !toolById("fleet"))) return { area: "fleet", params };
   if ((m[2] === "~space" || (m[2] === "space" && !toolById("space"))) && spaceTools().length) return { area: "space", params };
   if ((m[2] === "~queues" || (m[2] === "queues" && !toolById("queues"))) && queueTools().length) return { area: "queues", params };
   if (m[2] === "~audit" && auditAvailable()) {
@@ -1072,6 +1078,8 @@ function route() {
   $("view-system").hidden = r.area !== "system";
   $("view-audit").hidden = r.area !== "audit";
   if (staticTransport && prev.area === "audit" && r.area !== "audit") resetAudit();
+  $("view-fleet").hidden = r.area !== "fleet";
+  if (prev.area === "fleet" && r.area !== "fleet") fleetView.hide();
   $("view-queues").hidden = r.area !== "queues";
   if (prev.area === "queues" && r.area !== "queues") queuesView.hide();
   $("view-space").hidden = r.area !== "space";
@@ -1085,6 +1093,7 @@ function route() {
   if (r.area === "inbox") { renderInbox(true); if (r.params.id) selectKey(r.params.id, true); }
   if (r.area === "system") { renderSystem(); if (!pushState.checked) void refreshPushState(); }
   if (r.area === "audit") showAudit();
+  if (r.area === "fleet") fleetView.show();
   if (r.area === "queues") queuesView.show(queueTools());
   if (r.area === "mini") renderMini(true);
   if (r.area === "space") showSpace(prev.area === "space");
@@ -1109,6 +1118,7 @@ function renderRail() {
   const item = (href, iconName, label, current, badge) => h("li", {}, h("a", { href, "aria-current": current ? "page" : undefined }, icon(iconName), h("span", { class: "label", text: label }), badge));
   $("areas").replaceChildren(
     item(hashFor("inbox"), "inbox", "Inbox", r.area === "inbox", count ? h("span", { class: "badge", "aria-label": `${count} waiting`, text: String(count) }) : null),
+    item(hashFor(toolById("fleet") ? "~fleet" : "fleet"), "fleet", "Fleet", r.area === "fleet"),
     ...readyTools().map((t) => item(hashFor(t.tool), toolIcon(t), t.title, r.area === "tool" && r.tool === t.tool)),
     ...(spaceTools().length ? [item(spaceHash(), "space", "Space", r.area === "space")] : []),
     ...(queueTools().length ? [item(queueHash(), "queues", "Queues", r.area === "queues")] : []),
@@ -1119,7 +1129,7 @@ function renderRail() {
 }
 function renderCrumbs() {
   const r = state.route;
-  const names = { system: "System", audit: "Audit", mini: "Mini", space: "Space", queues: "Queues" };
+  const names = { fleet: "Fleet", system: "System", audit: "Audit", mini: "Mini", space: "Space", queues: "Queues" };
   const parts = r.area === "tool" ? [toolById(r.tool)?.title ?? r.tool, panelsOf(toolById(r.tool)).find((p) => p.id === r.panel)?.title] : [names[r.area] ?? "Inbox", r.auditNode].filter(Boolean);
   $("crumbs").replaceChildren(...parts.flatMap((p, i) => (i ? [h("span", { class: "sep", "aria-hidden": "true", text: "/" }), h("span", { class: "sub", text: p })] : [h("span", { text: p })])));
 }
@@ -2152,6 +2162,22 @@ function showKeys() {
   dlg.querySelector(".dialog-foot .btn").focus();
 }
 
+function fleetSources() {
+  const tools = state.tools.map((t) => ({ ...t, readOnly: readOnly(t.tool) }));
+  // A disconnected static node may never have returned a manifest. Report the gap
+  // without advertising any capabilities or trying an unauthenticated snapshot.
+  for (const node of staticTransport?.nodes ?? []) {
+    if (["online", "slow"].includes(node.status) || tools.some((t) => t.node === node.id && t.rawTool === "ahub")) continue;
+    tools.push({ tool: node.id + ":ahub", rawTool: "ahub", node: node.id, status: node.status, readOnly: true });
+  }
+  return tools;
+}
+
+const fleetView = createFleetView($("view-fleet"), {
+  h, icon, readOnly,
+  fleet: createFleet(fleetSources, (path, body, headers) => post(path, body, headers, staticTransport ? undefined : AbortSignal.timeout(35000))),
+});
+
 const queuesView = createQueuesView($("view-queues"), {
   h, readOnly, runAction, answerForm,
   snapshot: async (tool, input, fresh) => (await post(`/p/${tool}/snapshot`, { after: 0, panel: "queues", ...input }, fresh ? { "X-Acon-Fresh": "1" } : {})).data,
@@ -2610,6 +2636,7 @@ async function loadTools() {
 function endSession(message) {
   if (state.ended) return;
   state.ended = true;
+  fleetView.hide();
   queuesView.hide();
   // Mini in Picture-in-Picture must not stay apparently actionable: closing it returns Mini to the page, where it is hidden below.
   if (pip) pip.close();
@@ -2643,10 +2670,11 @@ function panelRowsKey(e) {
 }
 document.addEventListener("keydown", (e) => {
   if (state.ended) return;
-  if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "k") { e.preventDefault(); openPalette(); return; }
+  if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "k") { e.preventDefault(); if (!document.querySelector(".fleet-dialog[open]")) openPalette(); return; }
   if (document.querySelector("dialog[open]") || typing(e.target) || e.altKey || e.metaKey || e.ctrlKey) return;
   if (e.key === "?") { e.preventDefault(); showKeys(); return; }
   if (e.key === "Escape" && !$("sheet").hidden) { e.preventDefault(); closeSheet(); return; }
+  if (state.route.area === "fleet") { fleetView.keydown(e); return; }
   if (state.route.area === "tool") { panelRowsKey(e); return; }
   if (state.route.area !== "inbox") return;
   const inPanelSheet = $("sheet").contains(e.target) && !state.peekKey?.startsWith("item:");
@@ -2694,6 +2722,7 @@ function tick() {
     if (now >= state.nextInbox) { state.nextInbox = now + 1000; pollInbox(false).catch((error) => clientError("acon", "inbox", error)); }
     // #60: a slow /tools is not stacked by the next tick.
     if (now >= state.nextTools && !state.toolsBusy) { state.nextTools = now + TOOLS_MS; state.toolsBusy = true; loadTools().finally(() => { state.toolsBusy = false; }); }
+    if (state.route.area === "fleet") fleetView.tick();
     pollPanel();
     pollSpace();
   } else if (now - state.lastRequest >= PING_MS) post("/ping");
@@ -2705,6 +2734,8 @@ function resumeVisiblePolling() {
     const panel = state.panels.get(state.route.tool);
     if (panel) { if (panel.busy) panel.resume = true; else panel.next = 0; }
     void pollPanel();
+  } else if (state.route.area === "fleet") {
+    fleetView.tick(true);
   } else if (state.route.area === "space") {
     for (const entry of state.space.values()) { if (entry.busy) entry.resume = true; else entry.next = 0; }
     void pollSpace();
@@ -2732,7 +2763,7 @@ async function boot() {
     } catch (error) { endSession(String(error.message)); return; }
     state.serve = true;
     await loadTools();
-    if (!readyTools().length && parseRoute().area !== "audit") location.hash = hashFor("system");
+    if (!readyTools().length && !["audit", "fleet"].includes(parseRoute().area)) location.hash = hashFor("system");
     route();
     state.nextTools = Date.now() + TOOLS_MS;
     state.nextInbox = Date.now() + 1000;
