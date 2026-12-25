@@ -65,6 +65,10 @@ export function filterRows(rows, query, filter) {
   });
 }
 
+export function stateLabel(state) {
+  return state.replaceAll("_", " ").replace(/^[a-z]/, first => first.toUpperCase());
+}
+
 export function actionsFor(row, peer) {
   if (row.stale || row.state !== "running" || !row.instanceId) return [];
   const p = row.peers.find((v) => v.id === peer);

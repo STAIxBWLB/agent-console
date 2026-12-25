@@ -562,33 +562,95 @@ async function capture(page, scenario, view, extra = [], caret = "hide") {
   report.findings.push(...findings.map((finding) => ({ capture: key, ...finding })));
 }
 
+// Measure rendered text, including labels in narrow columns and controls in open dialogs.
+function measureFleet() {
+  const issues = [], pairs = {};
+  const luminance = rgb => rgb.match(/[0-9]+/g).slice(0, 3).reduce((sum, channel, i) => {
+    const c = Number(channel) / 255;
+    return sum + [0.2126, 0.7152, 0.0722][i] * (c <= 0.04045 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4);
+  }, 0);
+  const root = document.querySelector("#view-fleet");
+  const walker = document.createTreeWalker(root, NodeFilter.SHOW_TEXT);
+  const range = document.createRange();
+  for (let node; (node = walker.nextNode());) {
+    const el = node.parentElement;
+    if (!node.data.trim() || !el.getClientRects().length) continue;
+    if (el.closest(".fleet-summary dt, .btn")) {
+      for (const match of node.data.matchAll(/\S+/g)) {
+        range.setStart(node, match.index);
+        range.setEnd(node, match.index + match[0].length);
+        const rects = [...range.getClientRects()];
+        if (rects.some(rect => rect.top >= rects[0].bottom))
+          issues.push({ kind: "fleet-word-break", detail: match[0] });
+      }
+    }
+    const fg = getComputedStyle(el).color;
+    let bg = getComputedStyle(el).backgroundColor;
+    for (let parent = el.parentElement; parent && bg === "rgba(0, 0, 0, 0)"; parent = parent.parentElement)
+      bg = getComputedStyle(parent).backgroundColor;
+    const pair = fg + " on " + bg;
+    if (pair in pairs) continue;
+    const [low, high] = [luminance(fg), luminance(bg)].sort((a, b) => a - b);
+    const ratio = (high + 0.05) / (low + 0.05);
+    pairs[pair] = Number(ratio.toFixed(2));
+    if (ratio < 4.5) issues.push({ kind: "fleet-contrast", detail: pair + " " + pairs[pair] });
+  }
+  return { issues, pairs };
+}
+
 async function runFleet(ticket) {
-  for (const width of report.matrix.widths) for (const theme of report.matrix.themes) for (const textPercent of report.matrix.textPercent) {
-    const scenario = { width, theme, textPercent };
+  report.fleetContrast = {};
+  const scenarios = report.matrix.widths.flatMap(width => report.matrix.themes.flatMap(theme =>
+    report.matrix.textPercent.map(textPercent => ({ width, theme, textPercent }))));
+  for (const theme of report.matrix.themes) scenarios.push({ width: 1440, theme, textPercent: 100, maru: true });
+  for (const scenario of scenarios) {
+    const { width, theme, textPercent, maru } = scenario;
+    const view = maru ? "fleet-maru" : "fleet";
+    const key = width + "-" + theme + "-" + textPercent + "-" + view;
     const context = await browser.newContext({ viewport: { width, height: 950 }, hasTouch: true, colorScheme: theme });
     const page = await context.newPage(), findings = [];
     page.setDefaultTimeout(8000);
     page.on("pageerror", (error) => findings.push({ kind: "fleet-error", detail: error.message }));
     try {
-      await page.goto((await ticket("fleet")).url);
+      const inspect = async () => {
+        const { issues, pairs } = await page.evaluate(measureFleet);
+        findings.push(...issues);
+        const palette = (maru ? "maru-" : "") + theme;
+        Object.assign(report.fleetContrast[palette] ??= {}, pairs);
+      };
+      const url = new URL((await ticket("fleet")).url);
+      if (maru) url.searchParams.set("palette", "maru");
+      await page.goto(url.href);
+      if (maru) await page.locator('html[data-palette="maru"]').waitFor();
       await page.locator('#areas a[href="#/local/fleet"]').click();
       await page.locator(".fleet-project").first().waitFor();
       await page.evaluate(({ textPercent, force }) => {
         document.documentElement.style.fontSize = textPercent + "%";
-        if (force) { const bad = document.createElement("div"); bad.style.width = "200vw"; bad.style.height = "1px"; document.body.append(bad); }
+        if (force) {
+          const label = document.querySelector(".fleet-summary dt");
+          label.style.width = "1em";
+          label.style.wordBreak = "break-all";
+          const bad = document.createElement("div");
+          bad.style.width = "200vw";
+          bad.style.height = "1px";
+          document.body.append(bad);
+        }
       }, { textPercent, force: options.forceOverflow });
-      await capture(page, scenario, "fleet", findings);
+      await capture(page, scenario, view);
+      await inspect();
       const search = page.locator("#fleet-search");
       await search.fill("operator");
       await search.press("Enter");
       await page.locator(".fleet-detail h2", { hasText: "riverside" }).waitFor();
+      await inspect();
       await page.locator('[data-peer="operator"][data-verb="send"]').click();
       await page.locator("#fleet-compose textarea").fill("Review the smoke tests");
       await page.locator("#fleet-compose .primary").click();
       const preview = page.locator("#fleet-confirm");
       await preview.waitFor();
       if (!(await preview.textContent()).includes("run-two")) findings.push({ kind: "fleet-target", detail: "Missing target instance" });
-      await capture(page, scenario, "fleet-preview", findings);
+      await capture(page, scenario, view + "-preview");
+      await inspect();
       await preview.locator(".primary").click();
       await page.locator("#fleet-confirm pre", { hasText: "signed-in operator" }).waitFor();
       await preview.locator(".primary").click();
@@ -601,7 +663,12 @@ async function runFleet(ticket) {
       await preview.locator("input").fill("send");
       await preview.locator(".primary").click();
       await page.locator(".fleet-result", { hasText: "Accepted send on p2" }).waitFor();
-    } finally { await context.close(); }
+      await inspect();
+    } finally {
+      // Include errors raised during teardown and checks made after the final screenshot.
+      try { await context.close(); }
+      finally { report.findings.push(...findings.map(finding => ({ capture: key, ...finding }))); }
+    }
   }
 }
 

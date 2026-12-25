@@ -21,3 +21,4 @@ export function createFleet(tools: () => Source[], post: Post, scanError?: strin
 export const filters: readonly string[];
 export function filterRows(rows: Project[], query: string, filter: string): Project[];
 export function actionsFor(row: Project, peer: string): Verb[];
+export function stateLabel(state: string): string;

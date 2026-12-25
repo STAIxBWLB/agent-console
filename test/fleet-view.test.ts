@@ -22,7 +22,9 @@ test("static Fleet reports unreachable nodes even before a manifest loads, witho
   const sources = runInNewContext(source + "\nfleetSources", {
     state: { tools: [{ node: "a", tool: "a:ahub", rawTool: "ahub", status: "ready", capabilities: { actions: ["pause"] } },
       { node: "b", tool: "b:ahub", rawTool: "ahub", status: "offline" }] },
-    staticTransport: { nodes: [{ id: "a", status: "online" }, { id: "b", status: "offline" }, { id: "c", status: "unauthorized" }] },
+    staticTransport: { nodes: [{ id: "a", status: "slow" }, { id: "b", status: "offline" }, { id: "c", status: "unauthorized" },
+      { id: "d", status: "slow", data: null, detail: "Tool list timed out" },
+      { id: "e", status: "slow", data: { tools: [] } }, { id: "f", status: "online", data: { tools: [] } }] },
     readOnly: () => true,
   }) as () => Source[];
   const calls: string[] = [];
@@ -33,7 +35,9 @@ test("static Fleet reports unreachable nodes even before a manifest loads, witho
   const report = await fleet.refresh();
   expect(calls).toEqual(["/p/a:ahub/snapshot"]);
   expect(report.rows[0]?.actions).toEqual([]);
-  expect(report.errors).toHaveLength(2);
+  expect(report.errors).toHaveLength(3);
+  expect(sources().find(s => s.node === "d")).toMatchObject({ status: "unavailable", readOnly: true });
+  expect(report.errors.join(" ")).toContain("d:ahub: Hub is unavailable: Tool list timed out");
   expect(report.errors.join(" ")).toContain("b:ahub");
   expect(report.errors.join(" ")).toContain("c:ahub");
 });

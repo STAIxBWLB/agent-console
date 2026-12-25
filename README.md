@@ -90,13 +90,17 @@ Keys: `Cmd/Ctrl K` palette, `j`/`k` move, `Space` peek, `Enter` open, `1` primar
 
 Open **Fleet** in the web sidebar or run `acon tui`. Both use the Hub plugin's registry, including projects outside the Agent Family. Check `acon plugins` for a verified `ahub` registration. The terminal uses the local registry under the same `AGENTHUB_HOME` as `acon ui`. To work on a server, run the command there. A static web shell combines its configured nodes and identifies each source.
 
+Fleet puts the attention count first. The list shows the source when several sources contribute projects and adds project IDs to distinguish duplicate names. Detail groups the reasons for attention and spells out task states. A static node that times out before returning its tools appears as unavailable with the reason.
+
 Search for a project or peer with `/`, move with the arrows or `j` and `k`, open details with Enter and return with Escape. Choose a web filter or cycle with `f` in the terminal. The visible inventory refreshes every 10 seconds. Use Refresh or terminal `r` to update it now. The attention filter includes unavailable projects, deliveries needing review, tasks in review and requested changes. A stale source retains its last rows with controls disabled. Running, busy, peer and queue totals exclude stale rows. Peer counts include offline peers reported by running projects.
 
 Select a peer in the detail view. Send a message (`m`), pause new deliveries (`p`) or resume (`u`). Resume can release a conductor hold. For a listed offline peer, the Hub can queue messages for later delivery. Both pause and resume are available because offline status hides any pause. Use Propose task (`t`) to propose an implementation task to the project without assigning an owner. The preview identifies the source, project, running instance and recipient. In the terminal, enter the requested text and press Enter to confirm. The Hub may ask for confirmation again. If the preview changes, review the new details before confirming or cancel the action. If the outcome is unknown, check the project before trying again. No action is retried automatically.
 
+The terminal keeps the selected row visible as you resize it. Below 62 columns the list uses one compact line per project. Detail wraps long IDs when there is room, then shortens or hides them to keep the selected peer visible. Use `acon tui --json` for full IDs. Set `NO_COLOR=1` to keep emphasis and selection without colors.
+
 Use `?` for terminal help and `q` to quit. Type drafts and confirmations directly. The terminal discards bracketed pastes. Run `acon tui --read-only` to monitor without controls. Piped input or output and `acon tui --json` produce one read-only snapshot and exit. An unavailable source yields diagnostics and a nonzero exit. Repositories without a Hub registration can still be tracked in Dev Tracker.
 
-Run `node scripts/ui-check.mjs --fleet-only` with Playwright installed to exercise the browser workflow with the synthetic Hub fixture.
+Run `node scripts/ui-check.mjs --fleet-only` with Playwright installed to exercise the browser workflow with the synthetic Hub fixture. The report includes measured text contrast for light, dark and both Maru palettes. Add `--force-overflow` to check that the probe catches horizontal overflow and broken words.
 
 ### Dev Tracker
 
