@@ -56,7 +56,7 @@ test("Fleet keyboard navigation preserves selection through reorder and never pr
     expect(ui.text).toContain("2 projects");
     ui.key("f");
     expect(ui.text).toContain("attention");
-    expect(ui.text).toContain("1 matches");
+    expect(ui.text).toContain("1 of 2");
     ui.key("f", "f", "f", "f", "f", "/", "gamma", enter, enter);
     expect(ui.text).toContain("p2");
     expect(ui.frame).not.toContain(esc + "[5m");
@@ -136,7 +136,7 @@ test("Fleet cancellation, target restart, stale reads and read-only access send 
       await settle();
       ui.key(enter, "m", "message", enter);
       if (readOnly) {
-        expect(ui.text).not.toContain("REVIEW");
+        expect(ui.text).not.toContain("REVIEW   Esc cancels");
       } else {
         ui.key(esc);
         await Bun.sleep(70);
@@ -151,7 +151,7 @@ test("Fleet cancellation, target restart, stale reads and read-only access send 
         await settle();
         expect(ui.text).toContain("source error");
         ui.key(enter, "p");
-        expect(ui.text).not.toContain("REVIEW");
+        expect(ui.text).not.toContain("REVIEW   Esc cancels");
         fail = false;
       }
     } finally { await ui.close(); }
@@ -251,4 +251,191 @@ test("a changed confirmation clears the old typed requirement and waits for fres
     expect(tokens).toEqual([undefined, "one", "two"]);
     expect(ui.text).toContain("accepted");
   } finally { await ui.close(); }
+});
+
+test("Fleet cell widths, selection, long identity and state survive resize and NO_COLOR", async () => {
+  const long = "x".repeat(64);
+  const peers = Object.fromEntries(Array.from({ length: 12 }, (_, i) =>
+    ["peer" + i, { state: i === 0 ? "busy" : "idle", queued: i, doing: "일감" + esc + "[5m" }]));
+  const projects = Array.from({ length: 15 }, (_, i) => ({
+    ...project, id: "id" + i + long, instanceId: "run" + long, peers,
+    root: i === 0 ? "/tmp/z가나다" : "/tmp/team" + i,
+  }));
+  const original = process.env.NO_COLOR;
+  const ui = terminal(model(async () => ({ status: 200, data: { projects } })));
+  try {
+    await settle();
+    for (const color of [true, false]) {
+      if (color) delete process.env.NO_COLOR;
+      else process.env.NO_COLOR = "1";
+      for (const [columns, rows] of [[80, 24], [120, 36], [50, 20], [28, 12]] as const) {
+        Object.assign(ui.output, { columns, rows });
+        ui.output.emit("resize");
+        const check = () => {
+          const lines = ui.text.split("\r\n");
+          expect(lines.length).toBeLessThanOrEqual(rows);
+          expect(lines.every(s => Bun.stringWidth(s) < columns)).toBe(true);
+          expect(lines.filter(s => s.startsWith("> "))).toHaveLength(1);
+          expect(ui.frame).toContain(";7");
+          expect(ui.frame).not.toContain(esc + "[5m");
+          expect(/;3[1236]m/.test(ui.frame)).toBe(color);
+          return lines;
+        };
+        ui.key(...Array(15).fill("k"));
+        const list = check();
+        expect(ui.text).toContain("running");
+        expect(ui.text).toContain("attention");
+        expect(ui.text).not.toContain("id0" + long);
+        const offsets = list.filter(s => s.includes("running")).filter(s => !s.includes("projects"))
+          .map(s => Bun.stringWidth(s.split("running")[0]!));
+        expect(new Set(offsets).size).toBe(1);
+        ui.key(...Array(15).fill("j"));
+        const end = check();
+        expect(ui.text).toContain("가나다");
+        for (const text of end.filter(s => s.includes("running") && !s.includes("projects")))
+          expect(Bun.stringWidth(text.split("running")[0]!)).toBe(offsets[0]!);
+        ui.key(enter);
+        check();
+        if (columns >= 80) expect(ui.text.replaceAll("\r\n", "")).toContain("local / id0" + long + " / run" + long);
+        if (columns === 28) expect(ui.text).toMatch(/local \/ id0x+~/);
+        ui.key(...Array(12).fill("j"));
+        check();
+        expect(ui.text).toContain("> " + (columns >= 47 ? "  " : "") + "peer11");
+        ui.key(esc);
+        await Bun.sleep(70);
+      }
+    }
+  } finally {
+    if (original === undefined) delete process.env.NO_COLOR;
+    else process.env.NO_COLOR = original;
+    await ui.close();
+  }
+});
+
+test("Fleet footers show only complete hints at every width", async () => {
+  const ui = terminal(model(async () => ({ status: 200, data: { projects: [project] } })));
+  try {
+    await settle();
+    ui.output.rows = 20;
+    for (const detail of [false, true]) {
+      if (detail) ui.key(enter);
+      for (let columns = 8; columns <= 120; columns++) {
+        ui.output.columns = columns;
+        ui.output.emit("resize");
+        const footer = ui.text.split("\r\n").at(-1)!;
+        expect(footer).not.toEndWith("~");
+        expect(footer).toBe(footer.trimEnd());
+        if (!detail && columns === 50) expect(footer).toEndWith("? help");
+      }
+    }
+  } finally { await ui.close(); }
+});
+
+test("Fleet detail groups identity with the footer at 80x24", async () => {
+  const ui = terminal(model(async () => ({ status: 200, data: { projects: [project] } })));
+  try {
+    await settle();
+    Object.assign(ui.output, { columns: 80, rows: 24 });
+    ui.key(enter);
+    const lines = ui.text.split("\r\n");
+    expect(lines.at(-4)).toContain("beta");
+    expect(lines.at(-3)).toBe("");
+    expect(lines.at(-2)).toBe("local / p1 / one");
+    expect(lines.at(-1)).toStartWith("Esc back");
+  } finally { await ui.close(); }
+});
+
+test("wide Fleet rows retain queued deliveries on stopped and stale projects", async () => {
+  const projects = [
+    { ...project, state: "stopped" },
+    { id: "empty", state: "stopped", peers: {} },
+    { id: "live", state: "running", instanceId: "two", peers: {} },
+  ];
+  let offline = false;
+  const ui = terminal(model(async () => offline ? { status: 503, data: {} } : { status: 200, data: { projects } }));
+  try {
+    await settle();
+    const current = ui.text;
+    offline = true;
+    ui.key("r");
+    await settle();
+    expect(current).toMatch(/weekly +stopped +- +3\b/);
+    expect(current).toMatch(/empty +stopped +- +-/);
+    expect(current).toMatch(/live +running +0\/0 +0\b/);
+    expect(ui.text).toMatch(/weekly +stale +- +3\b/);
+  } finally { await ui.close(); }
+});
+
+test("duplicate project names keep their names and six-character ID endings", async () => {
+  const projects = ["123abc", "456def"].map(end => ({
+    ...project, id: "p_" + "0".repeat(18) + end, root: "/work/riverside", tasks: {}, peers: {},
+  }));
+  const ui = terminal(model(async () => ({ status: 200, data: { projects } })));
+  try {
+    await settle();
+    for (const columns of [80, 50]) {
+      ui.output.columns = columns;
+      ui.output.emit("resize");
+      expect(ui.text).toMatch(/riverside +123abc +running/);
+      expect(ui.text).toMatch(/riverside +456def +running/);
+    }
+  } finally { await ui.close(); }
+});
+
+test("empty NO_COLOR leaves terminal colors enabled", async () => {
+  const original = process.env.NO_COLOR;
+  const ui = terminal(model(async () => ({ status: 200, data: { projects: [project] } })));
+  try {
+    process.env.NO_COLOR = "";
+    await settle();
+    expect(ui.frame).toContain(";32m");
+  } finally {
+    if (original === undefined) delete process.env.NO_COLOR;
+    else process.env.NO_COLOR = original;
+    await ui.close();
+  }
+});
+
+test("selected doing text with a warning emoji cannot overflow padding at 80x24", async () => {
+  const peers = { alpha: { state: "busy", doing: "⚠️" + "x".repeat(100) } };
+  const ui = terminal(model(async () => ({ status: 200, data: { projects: [{ ...project, peers }] } })));
+  try {
+    await settle();
+    Object.assign(ui.output, { columns: 80, rows: 24 });
+    expect(() => ui.key(enter)).not.toThrow();
+    expect(ui.text).toContain("⚠️");
+    expect(ui.text.split("\r\n").every(s => Bun.stringWidth(s) < 80)).toBe(true);
+  } finally { await ui.close(); }
+});
+
+test("Fleet clips whole emoji in selected and unselected projects and peers", async () => {
+  for (const emoji of ["⚠️", "🇰🇷", "1️⃣", "👍🏽"]) {
+    const long = emoji + "x".repeat(100);
+    const peers = Object.fromEntries(["a", "b"].map(id => [id + long, { state: "busy", doing: long }]));
+    const projects = ["a", "b"].map(id => ({ ...project, id, root: "/" + id + long, peers }));
+    for (const columns of [80, 50, 28]) {
+      const ui = terminal(model(async () => ({ status: 200, data: { projects } })));
+      try {
+        await settle();
+        Object.assign(ui.output, { columns, rows: 24 });
+        ui.output.emit("resize");
+        const check = (detail: boolean) => {
+          const lines = ui.text.split("\r\n");
+          expect(lines.every(s => Bun.stringWidth(s) < columns)).toBe(true);
+          const rows = lines.filter(s => s.includes(detail ? "busy" : "running") && s.includes(emoji));
+          expect(rows).toHaveLength(2);
+          expect(rows.filter(s => s.startsWith("> "))).toHaveLength(1);
+          // Compact detail omits the doing column.
+          for (const row of rows) expect(row.split(emoji).length - 1).toBe(detail && columns >= 50 ? 2 : 1);
+        };
+        check(false);
+        ui.key("j");
+        check(false);
+        ui.key(enter);
+        check(true);
+        ui.key("j");
+        check(true);
+      } finally { await ui.close(); }
+    }
+  }
 });

@@ -1,5 +1,5 @@
 import { StringDecoder } from "node:string_decoder";
-import { actionsFor, filterRows, filters, textLimit, type Fleet, type Preview, type Project, type Verb } from "../shell/fleet.js";
+import { actionsFor, filterRows, filters, stateLabel, textLimit, type Fleet, type Preview, type Project, type Verb } from "../shell/fleet.js";
 
 const esc = String.fromCharCode(27);
 const csi = esc + "[";
@@ -17,10 +17,11 @@ const help = [
 // Clean every line before adding our own terminal sequences, including prompts and result messages.
 const clean = (value: string) => value.replace(/[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]/gu, " ");
 const width = (s: string) => Bun.stringWidth(s, { ambiguousIsNarrow: true });
+const graphemes = new Intl.Segmenter(undefined, { granularity: "grapheme" });
 function wrap(value: string, limit: number): string[] {
   const lines: string[] = [];
   let line = "", cells = 0;
-  for (const ch of clean(value)) {
+  for (const { segment: ch } of graphemes.segment(clean(value))) {
     const n = width(ch);
     if (cells + n > limit) { lines.push(line); line = ""; cells = 0; }
     line += ch;
@@ -73,80 +74,159 @@ export async function runTui(fleet: Fleet, input: NodeJS.ReadStream = process.st
   function draw() {
     if (closed) return;
     const cols = Math.max(3, (output.columns || 80) - 1), height = Math.max(1, output.rows || 24);
+    const gap = height >= 20 ? 1 : 0;
     const lines: string[] = [];
     const inventory = fleet.current, t = inventory.totals;
     const age = inventory.updatedAt ? new Date(inventory.updatedAt).toTimeString().slice(0, 8) : "pending";
-    const frame = (body: string[], focus: number, footer: string, prompt = "") => {
-      const room = Math.max(1, height - lines.length - (prompt ? 2 : 1));
+    // Only the renderer supplies SGR. Clip clean fragments by display cells before decorating them.
+    type Part = string | [string, number];
+    const noColor = Boolean(process.env.NO_COLOR);
+    const line = (parts: Part[], selected = false, muted = false) => {
+      let left = cols, result = "";
+      for (const part of parts) {
+        if (left <= 0) break;
+        const [value, role] = typeof part === "string" ? [part, 0] : part;
+        const text = clip(value, left);
+        left -= width(text);
+        const code = muted ? 2 : role >= 30 && noColor ? 0 : role;
+        if (selected || code) result += csi + "0" + (selected ? ";7" : "") + (code ? ";" + code : "") + "m";
+        result += text;
+        if (code && !selected) result += csi + "0m";
+      }
+      return selected ? result + " ".repeat(Math.max(0, left)) + csi + "0m" : result;
+    };
+    const state = (value: string, size = 0): Part => [size ? cell(value, size) : value,
+      value === "running" ? 32 : value === "busy" ? 36 : value === "paused" ? 33 :
+        ["missing", "unavailable", "stale"].includes(value) ? 31 : value === "stopped" ? 2 : 0];
+    const number = (value: string, size: number): Part => [value.padStart(size), value === "0" || value === "-" ? 2 : 0];
+    const frame = (body: string[], focus: number, footer: string, prompt = "", tail: string[] = []) => {
+      const room = Math.max(1, height - lines.length - tail.length - gap - (prompt ? 2 : 1));
       const start = Math.min(Math.max(0, focus - Math.floor(room / 2)), Math.max(0, body.length - room));
       lines.push(...body.slice(start, start + room));
-      if (prompt) lines.push(wrap(prompt, cols).at(-1)!);
-      lines.push(footer);
-      const view = lines.slice(-height).map(line => {
-        const text = clip(line, cols);
-        return text.startsWith("> ") ? csi + "7m" + text + csi + "0m" : text;
-      });
-      output.write(csi + "H" + view.map(s => csi + "2K" + s).join("\r\n") + csi + "J");
+      if (gap) lines.push("");
+      lines.push(...tail);
+      if (prompt) lines.push(line([wrap(prompt, cols).at(-1)!]));
+      const hints: Part[] = [];
+      let remaining = cols;
+      for (const item of footer.split("  ")) {
+        const separator = hints.length ? "  " : "";
+        const size = separator.length + item.length;
+        if (size > remaining) break;
+        remaining -= size;
+        const [key, ...label] = item.split(" ");
+        hints.push(separator, [key!, 1], [" " + label.join(" "), 2]);
+      }
+      lines.push(line(hints));
+      output.write(csi + "H" + lines.slice(-height).map(s => csi + "2K" + s).join("\r\n") + csi + "J");
     };
     if (challenge || showingHelp) {
       const p = challenge?.preview;
       const body = p ? [p.title, "Target  " + p.target, ...p.text.split("\n"), "Type " + (p.confirmText || "yes") + " to confirm"]
         .flatMap(s => wrap(s, cols)) : help.flatMap(s => wrap(s, cols));
       scroll = Math.max(0, Math.min(scroll, body.length - 1));
-      lines.push(p ? "REVIEW   Esc cancels" : "HELP   ? to close");
-      if (note === discarded) lines.push(note);
-      return frame(body, scroll, p ? "Arrows scroll   Enter confirm" : "Arrows scroll   Esc back", p ? "Confirm  " + draft + "_" : "");
+      lines.push(line([[p ? "REVIEW   Esc cancels" : "HELP   ? to close", 1]]));
+      if (note === discarded) lines.push(line([note]));
+      return frame(body.map(text => line([text])), scroll, p ? "Arrows scroll  Enter confirm" : "Arrows scroll  Esc back", p ? "Confirm  " + draft + "_" : "");
     }
 
     const list = rows(), index = list.findIndex(p => p.key === selected), row = list[index];
-    lines.push("FLEET  " + age + (reading ? "  refreshing" : "") + (sending ? "  submitting" : ""));
-    lines.push(`${t.projects} projects  ${t.running} running  ${t.attention} attention`,
-      `${t.peers} peers  ${t.busy} busy  ${t.queued} queued`);
-    if (inventory.errors.length) lines.push(`! ${inventory.errors.length} source errors  ${inventory.errors[0]}`);
-    if (note) lines.push(note);
+    const title = "Fleet" + (reading ? "  refreshing" : sending ? "  submitting" : "");
+    const time = (cols >= 62 ? "updated " : "") + age;
+    lines.push(line([[cell(title, Math.max(1, cols - time.length)), 1], [time, 2]]));
+    if (gap) lines.push("");
+    if (inventory.errors.length) lines.push(line([["! " + inventory.errors.length + " source errors  " + inventory.errors[0], 31]]));
+    if (note) lines.push(line([note]));
     if (detail && row) {
-      lines.push(`${row.name}  ${row.state}${row.stale ? " (stale)" : ""}`, `${row.node || row.tool} / ${row.id} / ${row.instanceId || "no instance"}`);
-      if (row.reasons.length) lines.push(...wrap("! " + row.reasons.join(" / "), cols));
-      let tasks = "Tasks";
-      for (const [status, count] of Object.entries(row.tasks)) {
-        const stat = status + " " + count;
-        if (width(tasks + "  " + stat) > cols) { lines.push(tasks); tasks = ""; }
-        tasks += "  " + stat;
+      lines.push(line([[row.name, 1], "  ", state(row.state), row.stale ? " (stale)" : ""]));
+      for (const reason of row.reasons) if (reason !== row.state) lines.push(line([["! " + reason, 33]]));
+      const tasks = Object.entries(row.tasks).map(([key, n]) => stateLabel(key) + " " + n);
+      let taskLine = "Tasks";
+      for (const task of tasks.length ? tasks : ["none reported"]) {
+        if (width(taskLine + "  " + task) > cols) {
+          lines.push(line([taskLine]));
+          taskLine = task;
+        } else taskLine += "  " + task;
       }
-      lines.push(tasks === "Tasks" ? "Tasks  none reported" : tasks);
+      lines.push(line([taskLine]));
+      if (gap) lines.push("");
       const focus = row.peers.findIndex(p => p.id === peer);
-      const body = row.peers.map(p => `${peer === p.id ? "> " : "  "}${p.id}  ${p.state}  q:${p.queued}  review:${p.needsReview}  ${p.doing}`);
-      if (!body.length) body.push("No peers reported");
-      if (editor) return frame(body, focus, "Enter preview   Esc cancel", editor + "  " + draft + "_");
+      const size = Math.max(8, Math.min(26, Math.floor(cols / 4), cols - 38));
+      const compact = cols < 46;
+      if (!compact) lines.push(line([["    " + cell("PEER", size) + "  STATE      QUEUED  REVIEW  DOING", 2]]));
+      const body = row.peers.map(p => {
+        const selectedPeer = peer === p.id;
+        const parts: Part[] = [selectedPeer ? "> " : "  "];
+        if (compact) {
+          parts.push(cell(p.id, size), " ", state(p.state), p.queued ? " q:" + p.queued : "", p.needsReview ? " !:" + p.needsReview : "");
+        } else {
+          parts.push("  ", cell(p.id, size), "  ", state(p.state, 9), "  ", number(String(p.queued), 6),
+            "  ", number(String(p.needsReview), 6), "  ", p.doing);
+        }
+        return line(parts, selectedPeer);
+      });
+      if (!body.length) body.push(line(["No peers reported"]));
+      const ids = (row.node || row.tool) + " / " + row.id + " / " + (row.instanceId || "no instance");
+      const wrapped = wrap(ids, cols);
+      const room = height - lines.length - gap - (editor ? 2 : 1);
+      const tail = (room >= wrapped.length + Math.min(3, body.length) ? wrapped : room >= 2 ? [ids] : [])
+        .map(text => line([[text, 2]]));
+      if (editor) return frame(body, focus, "Enter preview  Esc cancel", editor + "  " + draft + "_", tail);
       const verbs = available(row);
-      const keys = Object.entries(commands).filter(([, verb]) => verbs.includes(verb)).map(([k, verb]) => k + " " + verb);
-      return frame(body, focus, "Esc back  " + (keys.join("  ") || "Read only") + "  ? help");
+      const keys = Object.entries(commands).filter(([, verb]) => verbs.includes(verb))
+        .map(([k, verb]) => k + " " + (verb === "send" ? "message" : verb === "propose" ? "propose task" : verb));
+      return frame(body, focus, "Esc back  " + (keys.join("  ") || "Read only") + "  ? help", "", tail);
     }
 
-    lines.push(`[${filter}]  ${list.length} matches${query ? "  /" + query : ""}`);
+    const attention = t.attention + (t.attention === 1 ? " needs attention" : " need attention");
+    const summary: Part[] = [[attention, t.attention ? 33 : 1]];
+    let usedCells = attention.length;
+    for (const key of ["projects", "running", "peers", "busy", "queued"] as const) {
+      const item = String(t[key]);
+      const space = cols < 30 ? " " : "  ";
+      usedCells += space.length + item.length + 1 + key.length;
+      if (usedCells > cols) break;
+      summary.push(space, [item, 1], [" " + key, 2]);
+    }
+    lines.push(line(summary));
+    const choices = filters.map(f => f === filter ? "[" + stateLabel(f) + "]" : stateLabel(f));
+    const count = list.length + " of " + inventory.rows.length;
+    const full = choices.join("  ").length + count.length + 2 <= cols;
+    const tabs: Part[] = [];
+    for (const [i, f] of filters.entries()) if (full || f === filter) tabs.push([choices[i]!, f === filter ? 1 : 2], "  ");
+    const used = full ? choices.join("  ").length : filter.length + 2;
+    tabs.push([count.padStart(cols - used - 2), 2]);
+    lines.push(line(tabs));
+    if (query) lines.push(line(["/ " + query]));
+    if (gap) lines.push("");
     const names = new Set<string>(), duplicates = new Set<string>();
-    for (const p of list) {
+    for (const p of inventory.rows) {
       if (names.has(p.name)) duplicates.add(p.name);
       names.add(p.name);
     }
-    const projectWidth = Math.min(36, Math.max(16, Math.floor(cols / 3)));
-    const columns = (name: string, state: string, busy: string, queued: string, source: string) =>
-      [cell(name, projectWidth), cell(state, 11), cell(busy, 8), cell(queued, 6), source].join(" ");
-    if (cols >= 62) lines.push("    " + columns("PROJECT", "STATUS", "BUSY/ALL", "QUEUED", "SOURCE / ATTENTION"));
+    const multiple = new Set(inventory.rows.map(p => p.node || p.tool)).size > 1;
+    const size = Math.min(36, Math.floor(cols / 3));
+    const wide = cols >= 61;
+    if (wide) lines.push(line([["    " + cell("PROJECT", size) + "  STATUS       BUSY/ALL  QUEUED  ATTENTION", 2]]));
     const body = list.map(p => {
-      const count = p.peers.reduce((n, a) => n + a.queued, 0);
-      const flag = p.stale ? "stale" : p.reasons[0];
-      const name = duplicates.has(p.name) ? p.id.slice(-6) + " " + p.name : p.name;
+      const queued = p.peers.reduce((n, a) => n + a.queued, 0);
+      const flag = p.reasons.find(reason => reason !== p.state);
+      const name = (multiple ? (p.node || p.tool) + "/" : "") + p.name;
+      const suffix = duplicates.has(p.name) ? (wide ? "  " : " ") + p.id.slice(-6) : "";
       const active = p.peers.filter(peer => peer.state === "busy").length;
       const load = p.state === "running" && !p.stale ? active + "/" + p.peers.length : "-";
-      const prefix = (p.key === selected ? "> " : "  ") + (flag ? "! " : "  ");
-      return prefix + (cols >= 62
-        ? columns(name, p.stale ? "stale" : p.state, load, String(count), [p.node || p.tool, flag].filter(Boolean).join("  "))
-        : name + "  " + (p.stale ? "stale" : p.state) + "  " + load + "  q:" + count);
+      const current = p.key === selected;
+      const status = p.stale ? "stale" : p.state;
+      const parts: Part[] = [current ? "> " : "  ", p.reasons.length ? "! " : "  "];
+      const budget = wide ? size : Math.max(3, cols - 6 - status.length - load.length);
+      parts.push(cell(clip(name, Math.max(1, budget - width(suffix))) + suffix, budget));
+      if (wide) parts.push("  ", state(status, 11), "  ", number(load, 8), "  ",
+        number(load === "-" && queued === 0 ? "-" : String(queued), 6), "  ", [flag || "", 33]);
+      else parts.push(" ", state(status), " ", number(load, 1));
+      return line(parts, current, status === "stopped");
     });
-    if (!body.length) body.push(reading ? "Loading..." : inventory.errors.length ? "No matches / partial inventory" : "No matching projects");
-    if (editor === "search") return frame(body, index, "Enter apply   Esc cancel", "/" + draft + "_");
-    frame(body, index, "? help  q quit  Enter detail  / search  f filter  r refresh");
+    if (!body.length) body.push(line([reading ? "Loading..." : inventory.errors.length ? "No matches / partial inventory" : "No matching projects"]));
+    if (editor === "search") return frame(body, index, "Enter apply  Esc cancel", "/" + draft + "_");
+    frame(body, index, "Enter open  / search  f filter  r refresh  ? help  q quit");
   }
 
   async function refresh() {

@@ -2167,8 +2167,9 @@ function fleetSources() {
   // A disconnected static node may never have returned a manifest. Report the gap
   // without advertising any capabilities or trying an unauthenticated snapshot.
   for (const node of staticTransport?.nodes ?? []) {
-    if (["online", "slow"].includes(node.status) || tools.some((t) => t.node === node.id && t.rawTool === "ahub")) continue;
-    tools.push({ tool: node.id + ":ahub", rawTool: "ahub", node: node.id, status: node.status, readOnly: true });
+    if (node.status === "online" || (node.status === "slow" && Array.isArray(node.data?.tools)) || tools.some((t) => t.node === node.id && t.rawTool === "ahub")) continue;
+    tools.push({ tool: node.id + ":ahub", rawTool: "ahub", node: node.id,
+      status: node.status === "slow" ? "unavailable" : node.status, reason: node.detail, readOnly: true });
   }
   return tools;
 }

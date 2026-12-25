@@ -1,5 +1,5 @@
 // Browser adapter for the same registry, targeting and previews as the terminal.
-import { actionsFor, filterRows, filters, textLimit } from "./fleet.js";
+import { actionsFor, filterRows, filters, stateLabel, textLimit } from "./fleet.js";
 
 const labels = { send: "Message", pause: "Pause", resume: "Resume", propose: "Propose task" };
 const filterLabels = { all: "All", attention: "Needs attention", running: "Running", busy: "Busy", stopped: "Stopped", unavailable: "Unavailable" };
@@ -21,7 +21,7 @@ export function createFleetView(root, { h, icon, readOnly, fleet }) {
   const errors = h("ul", { class: "warnings", hidden: true, role: "status" });
   const result = h("p", { class: "fleet-result", role: "status", hidden: true });
   const search = h("input", { type: "search", id: "fleet-search", "aria-label": "Search projects and peers",
-    placeholder: "Search projects and peers", autocomplete: "off", spellcheck: "false", oninput: () => render(true) });
+    placeholder: "Search", autocomplete: "off", spellcheck: "false", oninput: () => render(true) });
   const count = meta("");
   count.setAttribute("role", "status");
   const chips = filters.map((id) => button(filterLabels[id], () => { filter = id; render(true); },
@@ -31,8 +31,9 @@ export function createFleetView(root, { h, icon, readOnly, fleet }) {
   const browse = h("div", { class: "fleet-browse" },
     h("div", { class: "fleet-toolbar" },
       h("label", { class: "fleet-search" }, icon("search"), search),
-      h("div", { class: "fleet-actions", role: "group", "aria-label": "Project filters" }, chips)),
-    h("div", { class: "fleet-between fleet-help" }, count, meta("↑ ↓ Select · Enter Open · Esc Back")));
+      h("div", { class: "fleet-filters", role: "group", "aria-label": "Project filters" }, chips)),
+    h("div", { class: "fleet-between fleet-help" }, count, h("span", { class: "fleet-meta" },
+      h("kbd", { text: "↑ ↓" }), " Select ", h("kbd", { text: "Enter" }), " Open ", h("kbd", { text: "Esc" }), " Back")));
   root.replaceChildren(
     h("div", { class: "fleet-between" }, h("h1", { class: "lead", id: "fleet-lead", text: "Fleet" }),
       h("div", { class: "fleet-actions" }, freshness, refresh)),
@@ -119,22 +120,28 @@ export function createFleetView(root, { h, icon, readOnly, fleet }) {
     const actions = (peer = "") => locked ? [] : actionsFor(row, peer)
       .filter((verb) => peer ? verb !== "propose" : verb === "propose")
       .map((verb) => button(labels[verb], () => operate(row, verb, peer), {
-        class: "btn" + (verb === "send" ? " primary" : ""), "data-verb": verb, "data-peer": peer,
+        class: "btn", "data-verb": verb, "data-peer": peer,
       }));
     const tasks = Object.entries(row.tasks);
-    const peers = row.peers.map((peer) => h("li", { class: "fleet-peer" },
-      h("div", { class: "fleet-between" },
-        h("div", { class: "fleet-actions" }, h("strong", { text: peer.id }), status(peer.state)),
-        h("div", { class: "fleet-actions", role: "group", "aria-label": peer.id + " actions" }, actions(peer.id))),
-      h("div", { class: "fleet-actions" }, meta(peer.queued + " queued"), meta(peer.needsReview + " awaiting review")),
-      peer.doing ? h("p", { text: peer.doing }) : null));
+    const reasons = row.reasons.filter(reason => reason !== row.state);
+    const peers = row.peers.map(peer => {
+      const counts = [peer.queued && peer.queued + " queued", peer.needsReview && peer.needsReview + " awaiting review"].filter(Boolean);
+      return h("li", { class: "fleet-peer" },
+        h("div", { class: "fleet-person" },
+          h("div", { class: "fleet-actions" }, h("strong", { text: peer.id }), status(peer.state)),
+          peer.doing ? h("p", { text: peer.doing }) : null,
+          counts.length ? meta(counts.join(" · ")) : null),
+        h("div", { class: "fleet-actions", role: "group", "aria-label": peer.id + " actions" }, actions(peer.id)));
+    });
     detail.replaceChildren(back,
       h("div", { class: "fleet-between" }, h("h2", { text: row.name }), status(row.state)),
-      h("div", { class: "fleet-identity" }, meta("Source · " + source(row)), meta("Project · " + row.id),
-        row.instanceId ? meta("Instance · " + row.instanceId) : null),
-      ...row.reasons.map((reason) => h("p", { class: "notice", text: reason })),
+      ...(reasons.length ? [h("p", { class: "fleet-notice", text: reasons.join(" · ") })] : []),
+      h("dl", { class: "fleet-identity" },
+        h("dt", { text: "Source" }), h("dd", { text: source(row) }),
+        h("dt", { text: "Project" }), h("dd", { text: row.id }),
+        h("dt", { text: "Instance" }), h("dd", { text: row.instanceId || "None" })),
       h("div", { class: "fleet-between" }, h("h3", { text: "Tasks" }), ...actions()),
-      tasks.length ? h("div", { class: "fleet-actions" }, tasks.map(([kind, n]) => h("span", { class: "chip", text: kind + " " + n }))) : meta("No task counts reported."),
+      tasks.length ? h("div", { class: "fleet-actions" }, tasks.map(([kind, n]) => h("span", { class: "chip", text: stateLabel(kind) + " " + n }))) : meta("No task counts reported."),
       h("h3", { text: "Peers · " + peers.length }),
       ...(row.stale || readOnly(row.tool) || !row.actions.length
         ? [meta(row.stale ? "Last known data. Actions are unavailable." : readOnly(row.tool) ? "Read-only source." : "No controls available for this project.")] : []),
@@ -170,18 +177,22 @@ export function createFleetView(root, { h, icon, readOnly, fleet }) {
     const current = rows.find((row) => row.key === selected);
     if (!current) root.classList.remove("fleet-open");
     chips.forEach((chip, i) => chip.setAttribute("aria-pressed", String(filter === filters[i])));
-    summary.replaceChildren(...Object.entries({ Projects: totals.projects, Running: totals.running, Peers: totals.peers, Busy: totals.busy, Queued: totals.queued, "Needs attention": totals.attention })
+    summary.replaceChildren(...Object.entries({ "Needs attention": totals.attention, Projects: totals.projects, Running: totals.running, Peers: totals.peers, Busy: totals.busy, Queued: totals.queued })
       .map(([label, n]) => h("div", { class: label === "Needs attention" && n ? "fleet-warning" : "" }, h("dt", { text: label }), h("dd", { text: n }))));
     count.textContent = rows.length + " of " + projects.length + " projects";
     const empty = projects.length ? "No matches. Try another filter." : fleet.current.errors.length ? "Could not load projects." : "No registered projects.";
+    const multiple = new Set(projects.map(source)).size > 1;
+    const names = new Map();
+    for (const project of projects) names.set(project.name, (names.get(project.name) || 0) + 1);
     list.replaceChildren(...rows.map((row, i) => {
+      const reasons = row.reasons.filter(reason => reason !== row.state);
       const queued = row.peers.reduce((n, peer) => n + peer.queued, 0);
       const busy = row.peers.filter((peer) => peer.state === "busy").length;
-      return h("li", {}, h("button", { type: "button", class: "fleet-project", "aria-current": String(row === current),
+      return h("li", {}, h("button", { type: "button", class: "fleet-project", "data-state": row.state, "aria-current": String(row === current),
         tabindex: (row === current || (!current && !i)) ? 0 : -1, onclick: () => select(row, true) },
         h("span", { class: "fleet-between" }, h("strong", { text: row.name }), status(row.state)),
-        meta([source(row), row.id, row.peers.length + " peers", busy ? busy + " busy" : "", queued ? queued + " queued" : ""].filter(Boolean).join(" · ")),
-        row.reasons.length ? h("span", { class: "fleet-reason", text: row.reasons.join(" · ") }) : null));
+        meta([multiple && source(row), names.get(row.name) > 1 && row.id, row.peers.length + (row.peers.length === 1 ? " peer" : " peers"), busy ? busy + " busy" : "", queued ? queued + " queued" : ""].filter(Boolean).join(" · ")),
+        reasons.length ? h("span", { class: "fleet-reason", text: reasons.join(" · ") }) : null));
     }));
     if (!rows.length) list.append(h("li", { class: "fleet-empty", text: empty }));
     renderDetail(current);

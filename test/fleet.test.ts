@@ -3,7 +3,7 @@ import { createHash } from "node:crypto";
 import { mkdtempSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { actionsFor, createFleet, filterRows, type Post, type Source } from "../shell/fleet.js";
+import { actionsFor, createFleet, filterRows, stateLabel, type Post, type Source } from "../shell/fleet.js";
 import { localFleet } from "../src/fleet-client.ts";
 import { startServer } from "../src/server.ts";
 import plugin, { projects } from "./fixtures/fleet-plugin.ts";
@@ -299,4 +299,9 @@ test("only listed offline peers can queue a message or change a hidden pause", a
   peers.worker.state = "idle";
   expect((await fleet.execute(row, "send", "worker", "hello", yes)).ok).toBe(false);
   expect(writes).toHaveLength(3);
+});
+
+test("Fleet uses sentence case for known and new task states", () => {
+  expect(["in_progress", "in_review", "awaiting_peer_response"].map(stateLabel))
+    .toEqual(["In progress", "In review", "Awaiting peer response"]);
 });

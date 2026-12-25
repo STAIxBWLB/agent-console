@@ -22,7 +22,9 @@ test("static Fleet reports unreachable nodes even before a manifest loads, witho
   const sources = runInNewContext(source + "\nfleetSources", {
     state: { tools: [{ node: "a", tool: "a:ahub", rawTool: "ahub", status: "ready", capabilities: { actions: ["pause"] } },
       { node: "b", tool: "b:ahub", rawTool: "ahub", status: "offline" }] },
-    staticTransport: { nodes: [{ id: "a", status: "online" }, { id: "b", status: "offline" }, { id: "c", status: "unauthorized" }] },
+    staticTransport: { nodes: [{ id: "a", status: "slow" }, { id: "b", status: "offline" }, { id: "c", status: "unauthorized" },
+      { id: "d", status: "slow", data: null, detail: "Tool list timed out" },
+      { id: "e", status: "slow", data: { tools: [] } }, { id: "f", status: "online", data: { tools: [] } }] },
     readOnly: () => true,
   }) as () => Source[];
   const calls: string[] = [];
@@ -33,7 +35,9 @@ test("static Fleet reports unreachable nodes even before a manifest loads, witho
   const report = await fleet.refresh();
   expect(calls).toEqual(["/p/a:ahub/snapshot"]);
   expect(report.rows[0]?.actions).toEqual([]);
-  expect(report.errors).toHaveLength(2);
+  expect(report.errors).toHaveLength(3);
+  expect(sources().find(s => s.node === "d")).toMatchObject({ status: "unavailable", readOnly: true });
+  expect(report.errors.join(" ")).toContain("d:ahub: Hub is unavailable: Tool list timed out");
   expect(report.errors.join(" ")).toContain("b:ahub");
   expect(report.errors.join(" ")).toContain("c:ahub");
 });
@@ -57,4 +61,31 @@ test("compose blocks oversized drafts in place and counts trimmed text", async (
     });
     expect(checks).toEqual([false, true, true, true]);
   }
+});
+
+function detailChildren(reasons: string[]) {
+  const view = readFileSync(new URL("../shell/fleet-view.js", import.meta.url), "utf8");
+  const render = view.slice(view.indexOf("function renderDetail"), view.indexOf("function select("));
+  const children: string[] = [];
+  runInNewContext(render + "\nrenderDetail(row)", {
+    row: { name: "riverside", state: "running", tasks: {}, peers: [], actions: [], reasons },
+    readOnly: () => false, actionsFor: () => [], goBack() {}, button: () => "Back", source: () => "local",
+    meta: String, status: String, h: (_tag: string, props: { text?: string }, ...kids: string[]) => props.text ?? kids.join(""),
+    detail: { replaceChildren(...nodes: unknown[]) { children.push(...nodes.map(String)); } },
+  });
+  return children;
+}
+
+test("project detail groups attention immediately below the heading before identity", () => {
+  const children = detailChildren(["1 delivery needs review", "1 task in review"]);
+  expect(children[1]).toBe("riversiderunning");
+  expect(children[2]).toBe("1 delivery needs review · 1 task in review");
+  expect(children[3]).toStartWith("Source");
+});
+
+test("project detail without attention reasons does not render a literal null", () => {
+  const children = detailChildren([]);
+  expect(children.join(" ")).toContain("riverside");
+  expect(children).not.toContain("null");
+  expect(children).not.toContain("undefined");
 });
