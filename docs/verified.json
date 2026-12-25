@@ -2,7 +2,7 @@
   "schemaVersion": 1,
   "documents": {
     "CHANGELOG.md": {
-      "verifiedAgainst": "90fdbe5a01daa72e6592eba1ff6b9f41a48d197a",
+      "verifiedAgainst": "d21df1bd57cf0a1f318df7c0d2fd760291ebb1b6",
       "paths": [
         "src/",
         "shell/",
@@ -11,7 +11,7 @@
       ]
     },
     "README.md": {
-      "verifiedAgainst": "90fdbe5a01daa72e6592eba1ff6b9f41a48d197a",
+      "verifiedAgainst": "d21df1bd57cf0a1f318df7c0d2fd760291ebb1b6",
       "paths": [
         "src/",
         "shell/",

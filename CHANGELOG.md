@@ -2,6 +2,8 @@
 
 ## [Unreleased]
 
+## [0.4.4] - 2026-12-25
+
 ### Added
 
 - Fleet shows registered Hub projects, attention items, task counts and agent queues in the web console and `acon tui`. Preview a directed message, pause or resume a peer, or propose an implementation task. Use `acon tui --json` for a read-only inventory (#199).
