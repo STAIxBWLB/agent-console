@@ -101,16 +101,19 @@ export async function runTui(fleet: Fleet, input: NodeJS.ReadStream = process.st
     const frame = (body: string[], focus: number, footer: string, prompt = "", tail: string[] = []) => {
       const room = Math.max(1, height - lines.length - tail.length - gap - (prompt ? 2 : 1));
       const start = Math.min(Math.max(0, focus - Math.floor(room / 2)), Math.max(0, body.length - room));
-      lines.push(...body.slice(start, start + room), ...tail);
+      lines.push(...body.slice(start, start + room));
       if (gap) lines.push("");
+      lines.push(...tail);
       if (prompt) lines.push(line([wrap(prompt, cols).at(-1)!]));
       const hints: Part[] = [];
       let remaining = cols;
       for (const item of footer.split("  ")) {
-        if (item.length > remaining && hints.length) break;
-        remaining -= item.length + 2;
+        const separator = hints.length ? "  " : "";
+        const size = separator.length + item.length;
+        if (size > remaining) break;
+        remaining -= size;
         const [key, ...label] = item.split(" ");
-        hints.push([key!, 1], [" " + label.join(" ") + "  ", 2]);
+        hints.push(separator, [key!, 1], [" " + label.join(" "), 2]);
       }
       lines.push(line(hints));
       output.write(csi + "H" + lines.slice(-height).map(s => csi + "2K" + s).join("\r\n") + csi + "J");

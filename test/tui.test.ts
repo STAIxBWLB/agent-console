@@ -311,3 +311,36 @@ test("Fleet cell widths, selection, long identity and state survive resize and N
     await ui.close();
   }
 });
+
+test("Fleet footers show only complete hints at every width", async () => {
+  const ui = terminal(model(async () => ({ status: 200, data: { projects: [project] } })));
+  try {
+    await settle();
+    ui.output.rows = 20;
+    for (const detail of [false, true]) {
+      if (detail) ui.key(enter);
+      for (let columns = 8; columns <= 120; columns++) {
+        ui.output.columns = columns;
+        ui.output.emit("resize");
+        const footer = ui.text.split("\r\n").at(-1)!;
+        expect(footer).not.toEndWith("~");
+        expect(footer).toBe(footer.trimEnd());
+        if (!detail && columns === 50) expect(footer).toEndWith("? help");
+      }
+    }
+  } finally { await ui.close(); }
+});
+
+test("Fleet detail groups identity with the footer at 80x24", async () => {
+  const ui = terminal(model(async () => ({ status: 200, data: { projects: [project] } })));
+  try {
+    await settle();
+    Object.assign(ui.output, { columns: 80, rows: 24 });
+    ui.key(enter);
+    const lines = ui.text.split("\r\n");
+    expect(lines.at(-4)).toContain("beta");
+    expect(lines.at(-3)).toBe("");
+    expect(lines.at(-2)).toBe("local / p1 / one");
+    expect(lines.at(-1)).toStartWith("Esc back");
+  } finally { await ui.close(); }
+});
