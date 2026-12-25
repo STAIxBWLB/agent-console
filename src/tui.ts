@@ -79,7 +79,7 @@ export async function runTui(fleet: Fleet, input: NodeJS.ReadStream = process.st
     const age = inventory.updatedAt ? new Date(inventory.updatedAt).toTimeString().slice(0, 8) : "pending";
     // Only the renderer supplies SGR. Clip clean fragments by display cells before decorating them.
     type Part = string | [string, number];
-    const noColor = process.env.NO_COLOR !== undefined;
+    const noColor = Boolean(process.env.NO_COLOR);
     const line = (parts: Part[], selected = false, muted = false) => {
       let left = cols, result = "";
       for (const part of parts) {
@@ -210,7 +210,7 @@ export async function runTui(fleet: Fleet, input: NodeJS.ReadStream = process.st
       const queued = p.peers.reduce((n, a) => n + a.queued, 0);
       const flag = p.reasons.find(reason => reason !== p.state);
       const name = (multiple ? (p.node || p.tool) + "/" : "") + p.name;
-      const suffix = duplicates.has(p.name) ? (wide ? "  " : " ") + p.id : "";
+      const suffix = duplicates.has(p.name) ? (wide ? "  " : " ") + p.id.slice(-6) : "";
       const active = p.peers.filter(peer => peer.state === "busy").length;
       const load = p.state === "running" && !p.stale ? active + "/" + p.peers.length : "-";
       const current = p.key === selected;

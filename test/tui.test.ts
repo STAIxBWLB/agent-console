@@ -365,3 +365,33 @@ test("wide Fleet rows retain queued deliveries on stopped and stale projects", a
     expect(ui.text).toMatch(/weekly +stale +- +3\b/);
   } finally { await ui.close(); }
 });
+
+test("duplicate project names keep their names and six-character ID endings", async () => {
+  const projects = ["123abc", "456def"].map(end => ({
+    ...project, id: "p_" + "0".repeat(18) + end, root: "/work/riverside", tasks: {}, peers: {},
+  }));
+  const ui = terminal(model(async () => ({ status: 200, data: { projects } })));
+  try {
+    await settle();
+    for (const columns of [80, 50]) {
+      ui.output.columns = columns;
+      ui.output.emit("resize");
+      expect(ui.text).toMatch(/riverside +123abc +running/);
+      expect(ui.text).toMatch(/riverside +456def +running/);
+    }
+  } finally { await ui.close(); }
+});
+
+test("empty NO_COLOR leaves terminal colors enabled", async () => {
+  const original = process.env.NO_COLOR;
+  const ui = terminal(model(async () => ({ status: 200, data: { projects: [project] } })));
+  try {
+    process.env.NO_COLOR = "";
+    await settle();
+    expect(ui.frame).toContain(";32m");
+  } finally {
+    if (original === undefined) delete process.env.NO_COLOR;
+    else process.env.NO_COLOR = original;
+    await ui.close();
+  }
+});

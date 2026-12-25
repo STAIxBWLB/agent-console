@@ -575,6 +575,8 @@ function measureFleet() {
   for (let node; (node = walker.nextNode());) {
     const el = node.parentElement;
     if (!node.data.trim() || !el.getClientRects().length) continue;
+    if (["null", "undefined"].includes(node.data.trim()))
+      issues.push({ kind: "fleet-literal", detail: node.data.trim() + " in " + el.tagName });
     if (el.closest(".fleet-summary dt, .btn")) {
       for (const match of node.data.matchAll(/\S+/g)) {
         range.setStart(node, match.index);
