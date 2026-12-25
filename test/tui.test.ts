@@ -221,3 +221,34 @@ test("actions during refresh explain the wait without dispatching", async () => 
     expect(reads).toBe(2);
   } finally { gate.resolve(); await ui.close(); }
 });
+
+test("a changed confirmation clears the old typed requirement and waits for fresh input", async () => {
+  const tokens: unknown[] = [];
+  const ui = terminal(model(async (path, input) => {
+    if (path.endsWith("/snapshot")) return { status: 200, data: { projects: [project] } };
+    tokens.push(input.confirmToken);
+    if (tokens.length === 1) return { status: 200, data: {
+      needsConfirm: true, confirmToken: "one", confirmText: "proceed", preview: ["Outdated"],
+    } };
+    if (tokens.length === 2) return { status: 200, data: {
+      needsConfirm: true, changed: true, confirmToken: "two", preview: ["Current"],
+    } };
+    return { status: 200, data: { ok: true, message: "accepted" } };
+  }));
+  try {
+    await settle();
+    ui.key(enter, "p", "yes", enter);
+    await settle();
+    ui.key("proceed", enter);
+    await settle();
+    expect(tokens).toEqual([undefined, "one"]);
+    expect(ui.text).toContain("Something changed since the preview. Review it again.");
+    expect(ui.text).toContain("Current");
+    expect(ui.text).not.toContain("Outdated");
+    expect(ui.text).toContain("Type yes to confirm");
+    ui.key("yes", enter);
+    await settle();
+    expect(tokens).toEqual([undefined, "one", "two"]);
+    expect(ui.text).toContain("accepted");
+  } finally { await ui.close(); }
+});

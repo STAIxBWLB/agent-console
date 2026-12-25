@@ -68,6 +68,8 @@ export function filterRows(rows, query, filter) {
 export function actionsFor(row, peer) {
   if (row.stale || row.state !== "running" || !row.instanceId) return [];
   const p = row.peers.find((v) => v.id === peer);
+  // Offline masks a manual pause, so both hold controls are meaningful.
+  if (p?.state === "offline") return row.actions;
   return row.actions.filter((verb) => verb === "propose" || (p && ["busy", "idle", "paused"].includes(p.state)
     && (verb === "send" || verb === (p.state === "paused" ? "resume" : "pause"))));
 }
@@ -125,10 +127,12 @@ export function createFleet(tools, post, scanError) {
     const limit = textLimit(verb);
     if ((verb === "send" || verb === "propose") && (!body || body.length > limit))
       return fail("Enter a " + (verb === "send" ? "message" : "title") + " of 1 to " + limit + " characters.");
+    const isOffline = (project) => verb !== "propose" && project.peers.some(p => p.id === peer && p.state === "offline");
+    const offline = isOffline(row);
     const valid = (rows) => {
       const live = rows.find((r) => r.key === row.key);
       return live && live.name === row.name && live.id === row.id && live.instanceId === row.instanceId
-        && live.tool === row.tool && live.node === row.node && actionsFor(live, peer).includes(verb);
+        && live.tool === row.tool && live.node === row.node && isOffline(live) === offline && actionsFor(live, peer).includes(verb);
     };
     const selected = () => {
       const matches = sources().filter((s) => s.tool === row.tool);
@@ -143,10 +147,13 @@ export function createFleet(tools, post, scanError) {
       const input = { projectId: row.id, instanceId: row.instanceId, action: verb,
         ...(verb === "send" ? { to: [peer], body } : verb === "propose" ? { class: "implement", title: body } : { peer }) };
       const target = row.node + " / " + row.name + " (" + row.id + " / " + row.instanceId + ")" + (verb === "propose" ? "" : " / " + peer);
-      const effect = verb === "pause" ? "Pause new deliveries. A turn already running may continue."
+      const description = verb === "pause" ? "Pause new deliveries. A turn already running may continue."
         : verb === "resume" ? "Allow deliveries and release any conductor hold on this peer." : body;
+      const effect = !offline ? description : (verb === "send"
+        ? "Peer is offline. The Hub can queue this message for later delivery."
+        : "Peer is offline. Its pause status is hidden.") + "\n" + description;
       let preview = { title: verb === "propose" ? "Propose an implementation task" : verb, target, text: effect };
-      for (let step = 0; step < 2; step++) {
+      for (;;) {
         if (!await confirm(preview)) return fail("Cancelled.");
         // The user may have left a preview open through a restart. Read after confirmation.
         const source = selected();
@@ -161,11 +168,13 @@ export function createFleet(tools, post, scanError) {
         const data = result.data;
         if (result.status === 200 && data?.ok === true)
           return { ok: true, message: clean(data.message) || clean(data.text) || verb + " accepted by " + target };
-        if (!step && result.status === 200 && data?.needsConfirm === true && id(data.confirmToken) && Array.isArray(data.preview)) {
+        if (result.status === 200 && data?.needsConfirm === true && !data.indeterminate && !data.unconfirmed && id(data.confirmToken) && Array.isArray(data.preview)) {
           if (data.confirmText !== undefined && (!id(data.confirmText) || data.confirmText.length > 256))
             return fail("Invalid confirmation challenge. Cancel and check acon plugins before trying again.");
-          preview = { ...preview, title: clean(data.verb) || verb,
-            text: [preview.text, ...data.preview, ...(data.warnings ?? []), ...(data.changes ?? []).map((c) => [c.op, c.target, c.note].filter(Boolean).join(" "))].filter(Boolean).join("\n"),
+          // Keep the requested effect, but replace every part of the previous provider challenge.
+          const notice = data.changed ? "Something changed since the preview. Review it again." : "";
+          preview = { target, title: clean(data.verb) || verb,
+            text: [notice, effect, ...data.preview, ...(data.warnings ?? []), ...(data.changes ?? []).map((c) => [c.op, c.target, c.note].filter(Boolean).join(" "))].filter(Boolean).join("\n"),
             confirmText: data.confirmText };
           input.confirmToken = data.confirmToken;
           continue;

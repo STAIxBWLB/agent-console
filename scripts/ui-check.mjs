@@ -54,7 +54,7 @@ for (let i = 2; i < process.argv.length; i += 1) {
   else throw new Error(`Unknown or incomplete argument: ${arg}`);
 }
 
-if ([options.fleetOnly, options.shellDefectsOnly, options.governorOnly, options.devTrackerOnly, options.flowCanvasOnly, options.paletteOnly, options.railIconsOnly, options.spaceMotionOnly, options.spaceViewsOnly, options.staticOnly, options.loginOnly, options.visualOnly, options.queuesOnly].filter(Boolean).length > 1) throw new Error("Choose only one focused probe mode");
+if ([options.fleetOnly, options.shellDefectsOnly, options.governorOnly, options.devTrackerOnly, options.flowCanvasOnly, options.paletteOnly, options.railIconsOnly, options.spaceMotionOnly, options.spaceViewsOnly, options.spaceTrackerOnly, options.staticOnly, options.loginOnly, options.visualOnly, options.queuesOnly].filter(Boolean).length > 1) throw new Error("Choose only one focused probe mode");
 if (options.artRoot && !options.spaceViewsOnly) throw new Error("--art-root requires --space-views-only");
 
 if (options.visualOnly && options.forceOverflow) throw new Error("--force-overflow has no overflow control in --visual-only; remove --force-overflow or choose a probe that checks overflow");
@@ -591,6 +591,14 @@ async function runFleet(ticket) {
       await capture(page, scenario, "fleet-preview", findings);
       await preview.locator(".primary").click();
       await page.locator("#fleet-confirm pre", { hasText: "signed-in operator" }).waitFor();
+      await preview.locator(".primary").click();
+      const changed = preview.locator("pre", { hasText: "Updated delivery plan" });
+      await changed.waitFor();
+      const text = await changed.textContent();
+      if (!text.includes("Something changed since the preview. Review it again.") || !text.includes("Review the smoke tests")
+          || text.includes("signed-in operator") || !await preview.locator(".primary").isDisabled())
+        findings.push({ kind: "fleet-drift", detail: "Changed preview did not replace the old challenge or require fresh confirmation" });
+      await preview.locator("input").fill("send");
       await preview.locator(".primary").click();
       await page.locator(".fleet-result", { hasText: "Accepted send on p2" }).waitFor();
     } finally { await context.close(); }

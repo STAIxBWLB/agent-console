@@ -99,6 +99,41 @@ test("real console session keeps confirmation authority on the server and select
   } finally { await server.stop(); }
 });
 
+test("drift replaces the preview and requires another decision and target check", async () => {
+  for (const choice of ["accept", "cancel", "restart", "disconnect"]) {
+    const tokens: unknown[] = [];
+    let restarted = false;
+    const fleet = createFleet(() => [source], async (path, input) => {
+      if (path.endsWith("/snapshot")) return listing(restarted ? [] : projects);
+      tokens.push(input.confirmToken);
+      if (tokens.length === 1) return { status: 200, data: { needsConfirm: true, confirmToken: "first",
+        preview: ["Old plan"], warnings: ["Old warning"], confirmText: "old" } };
+      if (tokens.length === 2) return { status: 200, data: { needsConfirm: true, changed: true, confirmToken: "second",
+        preview: ["New plan"], warnings: ["New warning"], confirmText: "new" } };
+      if (choice === "disconnect") throw new Error("connection lost");
+      return { status: 200, data: { ok: true } };
+    });
+    const row = (await fleet.refresh()).rows[0]!;
+    const previews: { text: string; confirmText?: string }[] = [];
+    const result = await fleet.execute(row, "send", "worker", "hello", async preview => {
+      previews.push(preview);
+      if (previews.length < 3) return true;
+      restarted = choice === "restart";
+      return choice !== "cancel";
+    });
+    expect(previews).toHaveLength(3);
+    expect(previews[2]?.confirmText).toBe("new");
+    expect(previews[2]?.text).toContain("changed");
+    expect(previews[2]?.text).toContain("hello");
+    expect(previews[2]?.text).toContain("New plan");
+    expect(previews[2]?.text).toContain("New warning");
+    expect(previews[2]?.text).not.toContain("Old");
+    expect(tokens).toEqual(choice === "cancel" || restarted ? [undefined, "first"] : [undefined, "first", "second"]);
+    expect(result.ok).toBe(choice === "accept");
+    if (choice === "disconnect") expect(result.message).toContain("unknown");
+  }
+});
+
 test("confirmation never retargets after a restart, removal, revoked authority or failed refresh", async () => {
   for (const change of ["instance", "peer", "project", "readOnly", "ref", "failure", "cancel"]) {
     let writes = 0, changed = false;
@@ -236,3 +271,32 @@ test("interactive failures print diagnostics only after restoring the screen", a
     expect(screen).not.toContain("details are in System");
   } finally { rmSync(dir, { recursive: true, force: true }); }
 }, 6000);
+
+test("only listed offline peers can queue a message or change a hidden pause", async () => {
+  const writes: Record<string, unknown>[] = [];
+  const peers = { worker: { state: "offline" }, other: { state: "unknown" } };
+  const fleet = createFleet(() => [source], async (path, input) => {
+    if (path.endsWith("/snapshot")) return listing([{ ...projects[0], peers }]);
+    writes.push(input);
+    return { status: 200, data: { ok: true } };
+  });
+  const row = (await fleet.refresh()).rows[0]!;
+  for (const verb of ["send", "pause", "resume"] as const) {
+    for (const peer of ["other", "missing"])
+      expect((await fleet.execute(row, verb, peer, "hello", yes)).ok).toBe(false);
+    let text = "";
+    expect((await fleet.execute(row, verb, "worker", "hello", async preview => {
+      text = preview.text;
+      return true;
+    })).ok).toBe(true);
+    expect(text).toContain("offline");
+    if (verb === "send") expect(text).toContain("queue");
+  }
+  expect(writes).toHaveLength(3);
+  expect(writes[0]).toMatchObject({ action: "send", to: ["worker"], body: "hello" });
+  expect(writes[1]).toMatchObject({ action: "pause", peer: "worker" });
+  expect(writes[2]).toMatchObject({ action: "resume", peer: "worker" });
+  peers.worker.state = "idle";
+  expect((await fleet.execute(row, "send", "worker", "hello", yes)).ok).toBe(false);
+  expect(writes).toHaveLength(3);
+});

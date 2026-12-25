@@ -20,8 +20,14 @@ const fixture: ConsolePlugin = {
       assets: { js: "export default () => ({ show() {}, hide() {}, destroy() {} })" },
       async snapshot() { return { ok: true, projects }; },
       async action(input) {
-        if (input.action === "send" && !(input.confirmed && input.fingerprint === "fixture"))
-          return { ok: false, needsConfirm: true, preview: ["Send as the signed-in operator."], fingerprint: "fixture" };
+        if (input.action === "send") {
+          if (!input.confirmed)
+            return { ok: false, needsConfirm: true, preview: ["Send as the signed-in operator."], fingerprint: "fixture" };
+          if (input.projectId === "p2" && input.fingerprint === "fixture")
+            return { ok: false, needsConfirm: true, preview: ["Updated delivery plan"], confirmText: "send", fingerprint: "updated" };
+          if (input.fingerprint !== (input.projectId === "p2" ? "updated" : "fixture"))
+            return { ok: false, error: "Unexpected fixture fingerprint" };
+        }
         return { ok: true, message: "Accepted " + input.action + " on " + input.projectId };
       },
     };
