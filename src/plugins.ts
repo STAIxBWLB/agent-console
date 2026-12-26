@@ -221,12 +221,14 @@ export function readWorkspace(home: string, tool: string): { path?: string; prob
   const dir = dirname(file);
   const badDir = (message: string) => ({ problem: { message: `console/workspaces ${message}`, next: `Make ${dir} a directory that you own with mode 0700, then restart acon` } });
   const badFile = (message: string) => ({ problem: { message, next: `Correct or remove ${file}, then restart acon` } });
+  let unreadable = badDir("cannot be read");
   try {
     const parent = lstatSync(dir);
     if (!parent.isDirectory()) return badDir("is not a directory");
     if (foreignOwner(parent.uid)) return badDir("is not owned by you");
     if (writableByOthers(parent.mode)) return badDir("is writable by others");
     const info = lstatSync(file);
+    unreadable = badFile("workspace file cannot be read");
     if (!info.isFile()) return badFile("workspace file is not a regular file");
     if (foreignOwner(info.uid)) return badFile("workspace file is not owned by you");
     if (writableByOthers(info.mode)) return badFile("workspace file is writable by others");
@@ -246,7 +248,7 @@ export function readWorkspace(home: string, tool: string): { path?: string; prob
     } catch { /* missing or unreachable: same answer as a file in its place */ }
     return badFile("workspace is not an existing directory");
   } catch (error) {
-    return (error as NodeJS.ErrnoException).code === "ENOENT" ? {} : badFile("workspace file cannot be read");
+    return (error as NodeJS.ErrnoException).code === "ENOENT" ? {} : unreadable;
   }
 }
 
@@ -254,7 +256,8 @@ export function readWorkspace(home: string, tool: string): { path?: string; prob
 const passedWorkspaces = new Map<string, Set<string>>();
 /** A plugin's error text for the browser: a file system error names the workspace the console passed, so take it out. */
 export function withoutWorkspace(tool: string, text: string): string {
-  for (const path of passedWorkspaces.get(tool) ?? []) if (path !== "/") text = text.replaceAll(path, "<workspace>");
+  // Longest first: a later workspace can lie inside an earlier one.
+  for (const path of [...passedWorkspaces.get(tool) ?? []].sort((a, b) => b.length - a.length)) if (path !== "/") text = text.replaceAll(path, "<workspace>");
   return text;
 }
 

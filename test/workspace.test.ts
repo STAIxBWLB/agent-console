@@ -1,11 +1,11 @@
 import { afterAll, describe, expect, test } from "bun:test";
 import { createHash } from "node:crypto";
-import { chmodSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import type { ConsoleContext } from "../src/contract.ts";
 import { registerConsoleConformance } from "../src/conformance.ts";
-import { dispatchPrincipalAction, dispatchPrincipalSnapshot, loadPlugins, pluginDir, readWorkspace, scanPlugins, workspaceFile } from "../src/plugins.ts";
+import { dispatchPrincipalAction, dispatchPrincipalSnapshot, loadPlugins, pluginDir, readWorkspace, scanPlugins, withoutWorkspace, workspaceFile } from "../src/plugins.ts";
 import { startServer } from "../src/server.ts";
 import { createDemoPlugin } from "./fixtures/demo-plugin.ts";
 
@@ -25,7 +25,11 @@ export default {
 const opened = () => (globalThis as { __wspContext?: ConsoleContext }).__wspContext!;
 const homes: string[] = [];
 const temp = (name: string) => { const dir = realpathSync(mkdtempSync(join(tmpdir(), name))); homes.push(dir); return dir; };
-afterAll(() => { for (const dir of homes) rmSync(dir, { recursive: true, force: true }); });
+afterAll(() => { for (const dir of homes) {
+  const workspaces = dirname(workspaceFile(dir, "wsp"));
+  if (existsSync(workspaces)) chmodSync(workspaces, 0o700); // one case takes the search permission away
+  rmSync(dir, { recursive: true, force: true });
+} });
 
 /** A home with one registered plugin in its own package, so every test imports a new module path. */
 function stage(workspace?: unknown): { home: string; file: string } {
@@ -98,6 +102,8 @@ describe("plugin workspace (#203)", () => {
     ["an unknown key", { ...valid, extra: true }, "workspace file has an unknown key; only api and workspace are allowed"],
     ["a file writable by others", valid, "workspace file is writable by others", (file) => chmodSync(file, 0o666)],
     ["a directory writable by others", valid, "console/workspaces is writable by others", (file) => chmodSync(dirname(file), 0o777)],
+    ["a directory without search permission", valid, "console/workspaces cannot be read", (file) => chmodSync(dirname(file), 0o600)],
+    ["a file without read permission", valid, "workspace file cannot be read", (file) => chmodSync(file, 0o000)],
     ["an oversized file", JSON.stringify(valid) + " ".repeat(64 * 1024), "workspace file is larger than 64 KiB"],
     ["a symlink", valid, "workspace file is not a regular file", (file) => { const real = `${file}.real`; writeFileSync(real, readFileSync(file), { mode: 0o600 }); rmSync(file); symlinkSync(real, file); }],
     ["broken JSON", `{"api": 1, "workspace": "${target}"`, "workspace file is not valid JSON"],
@@ -155,6 +161,15 @@ describe("plugin workspace (#203)", () => {
     } finally { await server.stop(); }
   });
 
+  test("an error text loses a workspace that lies inside an earlier one", async () => {
+    const outer = temp("acon-ws-outer-");
+    const inner = join(outer, "inner");
+    mkdirSync(inner);
+    for (const workspace of [outer, inner]) await open(stage({ api: 1, workspace }).home);
+    expect(withoutWorkspace("wsp", `ENOENT: open '${inner}/x'`)).toBe("ENOENT: open '<workspace>/x'");
+    expect(withoutWorkspace("other", inner)).toBe(inner);
+  });
+
   for (const kit of ["acon-0-2", "acon-0-3"]) test(`${kit} loads the same home unchanged`, async () => {
     const root = dirname(dirname(Bun.resolveSync(`${kit}/conformance`, import.meta.dir)));
     const old = await import(join(root, "src", "plugins.ts")) as { scanPlugins: typeof scanPlugins; loadPlugins: typeof loadPlugins };
@@ -171,11 +186,8 @@ describe("plugin workspace (#203)", () => {
   });
 });
 
-// The kit passes the option on: a plugin can be checked with a workspace as well as without one.
-const seen: (string | undefined)[] = [];
+// The kit passes the option on. The suite also opens the plugin as an older console, with neither features nor a workspace.
 const probe = createDemoPlugin();
 const demoOpen = probe.open;
-probe.open = (ctx) => { seen.push(ctx.workspace); return demoOpen(ctx); };
+probe.open = (ctx) => { expect(ctx.workspace).toBe(ctx.features ? tmpdir() : undefined); return demoOpen(ctx); };
 registerConsoleConformance(probe, { workspace: tmpdir() });
-// The suite opens the plugin a second time as an older console, which passes neither features nor a workspace.
-test("the conformance option reaches open()", () => expect(seen).toEqual([tmpdir(), undefined]));
