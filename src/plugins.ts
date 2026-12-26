@@ -10,6 +10,7 @@ import { snapshotMaxAge, type SnapshotCache } from "./snapshot-cache.ts";
 
 export const familyHome = (env: Record<string, string | undefined> = process.env): string => env.AGENTHUB_HOME || join(homedir(), ".agenthub");
 export const pluginDir = (home: string): string => join(home, "console", "plugins");
+export const workspaceFile = (home: string, tool: string): string => join(home, "console", "workspaces", `${tool}.json`);
 
 const MANIFEST_MAX = 64 * 1024;
 const OPEN_MS = 5_000;
@@ -206,6 +207,38 @@ function readEntry(file: string): PluginEntry {
   const actual = createHash("sha256").update(readFileSync(real)).digest("hex");
   if (actual !== m.sha256) return { tool, file, version, module: real, status: "stale", reason: `module changed since setup; re-run \`${tool} setup\``, diagnostic: { message: "module changed since setup", next: `${tool} setup` } };
   return { tool, file, version, module: real, sha256: actual, status: "verified" };
+}
+
+/**
+ * The workspace directory named for a tool (#203), checked like a registration. A missing file is neither a path nor a
+ * problem. A problem names its cause only, never the workspace path, so it can be shown anywhere.
+ */
+export function readWorkspace(home: string, tool: string): { path?: string; problem?: string } {
+  const file = workspaceFile(home, tool);
+  try {
+    const dir = lstatSync(dirname(file));
+    if (!dir.isDirectory()) return { problem: "console/workspaces is not a directory" };
+    if (writableByOthers(dir.mode) || foreignOwner(dir.uid)) return { problem: "console/workspaces is writable by others" };
+    const info = lstatSync(file);
+    if (!info.isFile()) return { problem: "workspace file is not a regular file" };
+    if (writableByOthers(info.mode) || foreignOwner(info.uid)) return { problem: "workspace file is writable by others" };
+    if (info.size > MANIFEST_MAX) return { problem: "workspace file is larger than 64 KiB" };
+    let value: unknown;
+    try { value = JSON.parse(readFileSync(file, "utf8")); }
+    catch (error) { if (error instanceof SyntaxError) return { problem: "workspace file is not valid JSON" }; throw error; }
+    if (!isPlainObject(value)) return { problem: "workspace file must be a JSON object" };
+    if (Object.keys(value).some((key) => key !== "api" && key !== "workspace")) return { problem: "workspace file has an unknown key; only api and workspace are allowed" };
+    const api = apiRangeProblem({ api: value.api });
+    if (api) return { problem: `workspace file: ${api}` };
+    if (typeof value.workspace !== "string" || !isAbsolute(value.workspace)) return { problem: "workspace must be an absolute path" };
+    try {
+      const path = realpathSync(value.workspace);
+      if (statSync(path).isDirectory()) return { path };
+    } catch { /* missing or unreachable: same answer as a file in its place */ }
+    return { problem: "workspace is not an existing directory" };
+  } catch (error) {
+    return (error as NodeJS.ErrnoException).code === "ENOENT" ? {} : { problem: "workspace file cannot be read" };
+  }
 }
 
 const validMaxAge = (value: unknown): value is number => typeof value === "number" && Number.isFinite(value) && value >= 0 && value <= 60_000;
@@ -472,7 +505,9 @@ async function loadOne(entry: PluginEntry, ctx: ConsoleContext): Promise<PluginE
     if (!plugin || typeof plugin.open !== "function") return { ...entry, status: "failed", reason: "module exports no console plugin" };
     const problems = manifestProblems(plugin.manifest, entry.tool);
     if (problems.length) return { ...entry, status: "failed", reason: problems[0] };
-    const provider = await withTimeout(plugin.open({ ...ctx, features: [...CONSOLE_FEATURES] }), OPEN_MS, "open()");
+    const workspace = readWorkspace(ctx.home, entry.tool);
+    if (workspace.problem) ctx.log(`${entry.tool}: opened without a workspace: ${workspace.problem}; correct or remove ${workspaceFile(ctx.home, entry.tool)} and restart acon`);
+    const provider = await withTimeout(plugin.open({ ...ctx, features: [...CONSOLE_FEATURES], ...(workspace.path ? { workspace: workspace.path } : {}) }), OPEN_MS, "open()");
     const pp = providerProblems(provider, plugin.manifest);
     if (pp.length) return { ...entry, status: "failed", reason: pp[0] };
     // The manifest goes to the browser as JSON; a value that cannot (BigInt, cycles) fails this plugin only.

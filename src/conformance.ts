@@ -18,6 +18,8 @@ export { principalToolProblems } from "./plugins.ts";
 export interface ConformanceOptions {
   /** Family home passed to open(); a fresh temp directory by default. */
   home?: string;
+  /** Workspace directory passed to open() (#203). Without it the plugin must open and answer with none set. */
+  workspace?: string;
   /** Actions that must answer needsConfirm when sent without confirmation. */
   destructive?: ({ action: string } & Record<string, unknown>)[];
   /** Asset ids that must answer a served type (provider.asset). */
@@ -199,7 +201,7 @@ export function registerConsoleConformance(plugin: ConsolePlugin, options: Confo
     let provider: ConsoleProvider;
     beforeAll(async () => {
       const home = options.home ?? mkdtempSync(join(tmpdir(), "acon-conf-"));
-      provider = await withTimeout(plugin.open({ home, log: () => {}, features: [...CONSOLE_FEATURES] }), 5_000, "open()");
+      provider = await withTimeout(plugin.open({ home, log: () => {}, features: [...CONSOLE_FEATURES], ...(options.workspace ? { workspace: options.workspace } : {}) }), 5_000, "open()");
     });
     afterAll(async () => { await provider?.close?.(); });
 
