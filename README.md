@@ -420,9 +420,9 @@ Workspace (#203): a tool that works on one directory gets it as `ctx.workspace`.
 ```
 
 - The file and its directory get the checks of a registration: a regular file of at most 64 KiB, owned by you, not writable by others, with these two keys only (directory mode 0700). `workspace` must be an absolute path of an existing directory; the plugin gets the resolved path.
-- Without a file `ctx.workspace` is absent. With an invalid file it is absent too, and the console's log and `acon plugins` name the problem; the plugin still opens and should show its own hint. `ctx.features` has `"workspace"` in every console that can pass one, which tells "not set" from "console too old".
+- Without a file `ctx.workspace` is absent. With an invalid file it is absent too, and the console's log and `acon plugins` name the problem and what to correct (`workspaceProblem` with `--json`); the plugin still opens and should show its own hint. `ctx.features` has `"workspace"` in every console that can pass one, which tells "not set" from "console too old".
 - The console reads the file when it opens the plugin, so restart it after a change. A new version of the plugin that is loaded without a restart opens with the file as it is then.
-- Keep the path on the server: a plugin must not put it in a manifest, snapshot, link or error message.
+- Keep the path on the server: a plugin must not put it in a manifest, snapshot, link or error message. As a second barrier the console replaces it in the plugin errors it shows in System.
 - Pass `workspace` to `registerConsoleConformance` to check a plugin with one set.
 
 Area icons: `manifest.icon` can select a known shell glyph, including `agents`, `memory`, `vault`, `space`, `queues`, `audit`, `decisions`, `research` and `reviews`. A recognized name overrides the tool default. Unknown or omitted names use the tool default if available, otherwise the generic box.

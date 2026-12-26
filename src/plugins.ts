@@ -209,36 +209,53 @@ function readEntry(file: string): PluginEntry {
   return { tool, file, version, module: real, sha256: actual, status: "verified" };
 }
 
+/** Why no workspace is passed, and what to do about it. Neither text contains the workspace path. */
+export interface WorkspaceProblem { message: string; next: string }
+
 /**
  * The workspace directory named for a tool (#203), checked like a registration. A missing file is neither a path nor a
- * problem. A problem names its cause only, never the workspace path, so it can be shown anywhere.
+ * problem. A problem names the file or directory to correct, never the workspace path in it.
  */
-export function readWorkspace(home: string, tool: string): { path?: string; problem?: string } {
+export function readWorkspace(home: string, tool: string): { path?: string; problem?: WorkspaceProblem } {
   const file = workspaceFile(home, tool);
+  const dir = dirname(file);
+  const badDir = (message: string) => ({ problem: { message: `console/workspaces ${message}`, next: `Make ${dir} a directory that you own with mode 0700, then restart acon` } });
+  const badFile = (message: string) => ({ problem: { message, next: `Correct or remove ${file}, then restart acon` } });
   try {
-    const dir = lstatSync(dirname(file));
-    if (!dir.isDirectory()) return { problem: "console/workspaces is not a directory" };
-    if (writableByOthers(dir.mode) || foreignOwner(dir.uid)) return { problem: "console/workspaces is writable by others" };
+    const parent = lstatSync(dir);
+    if (!parent.isDirectory()) return badDir("is not a directory");
+    if (foreignOwner(parent.uid)) return badDir("is not owned by you");
+    if (writableByOthers(parent.mode)) return badDir("is writable by others");
     const info = lstatSync(file);
-    if (!info.isFile()) return { problem: "workspace file is not a regular file" };
-    if (writableByOthers(info.mode) || foreignOwner(info.uid)) return { problem: "workspace file is writable by others" };
-    if (info.size > MANIFEST_MAX) return { problem: "workspace file is larger than 64 KiB" };
+    if (!info.isFile()) return badFile("workspace file is not a regular file");
+    if (foreignOwner(info.uid)) return badFile("workspace file is not owned by you");
+    if (writableByOthers(info.mode)) return badFile("workspace file is writable by others");
+    if (info.size > MANIFEST_MAX) return badFile("workspace file is larger than 64 KiB");
     let value: unknown;
     try { value = JSON.parse(readFileSync(file, "utf8")); }
-    catch (error) { if (error instanceof SyntaxError) return { problem: "workspace file is not valid JSON" }; throw error; }
-    if (!isPlainObject(value)) return { problem: "workspace file must be a JSON object" };
-    if (Object.keys(value).some((key) => key !== "api" && key !== "workspace")) return { problem: "workspace file has an unknown key; only api and workspace are allowed" };
+    catch (error) { if (error instanceof SyntaxError) return badFile("workspace file is not valid JSON"); throw error; }
+    if (!isPlainObject(value)) return badFile("workspace file must be a JSON object");
+    if (Object.keys(value).some((key) => key !== "api" && key !== "workspace")) return badFile("workspace file has an unknown key; only api and workspace are allowed");
     const api = apiRangeProblem({ api: value.api });
-    if (api) return { problem: `workspace file: ${api}` };
-    if (typeof value.workspace !== "string" || !isAbsolute(value.workspace)) return { problem: "workspace must be an absolute path" };
+    if (api) return badFile(`workspace file: ${api}`);
+    if (typeof value.workspace !== "string" || !isAbsolute(value.workspace)) return badFile("workspace must be an absolute path");
     try {
-      const path = realpathSync(value.workspace);
+      // The native call resolves `link/..` and `missing/..` as the system does; the default one drops `..` first.
+      const path = realpathSync.native(value.workspace);
       if (statSync(path).isDirectory()) return { path };
     } catch { /* missing or unreachable: same answer as a file in its place */ }
-    return { problem: "workspace is not an existing directory" };
+    return badFile("workspace is not an existing directory");
   } catch (error) {
-    return (error as NodeJS.ErrnoException).code === "ENOENT" ? {} : { problem: "workspace file cannot be read" };
+    return (error as NodeJS.ErrnoException).code === "ENOENT" ? {} : badFile("workspace file cannot be read");
   }
+}
+
+/** Workspaces passed to each tool's plugin in this process, for `withoutWorkspace` only. */
+const passedWorkspaces = new Map<string, Set<string>>();
+/** A plugin's error text for the browser: a file system error names the workspace the console passed, so take it out. */
+export function withoutWorkspace(tool: string, text: string): string {
+  for (const path of passedWorkspaces.get(tool) ?? []) if (path !== "/") text = text.replaceAll(path, "<workspace>");
+  return text;
 }
 
 const validMaxAge = (value: unknown): value is number => typeof value === "number" && Number.isFinite(value) && value >= 0 && value <= 60_000;
@@ -506,7 +523,8 @@ async function loadOne(entry: PluginEntry, ctx: ConsoleContext): Promise<PluginE
     const problems = manifestProblems(plugin.manifest, entry.tool);
     if (problems.length) return { ...entry, status: "failed", reason: problems[0] };
     const workspace = readWorkspace(ctx.home, entry.tool);
-    if (workspace.problem) ctx.log(`${entry.tool}: opened without a workspace: ${workspace.problem}; correct or remove ${workspaceFile(ctx.home, entry.tool)} and restart acon`);
+    if (workspace.problem) ctx.log(`${entry.tool}: no workspace is passed: ${workspace.problem.message}. ${workspace.problem.next}`);
+    if (workspace.path) passedWorkspaces.set(entry.tool, (passedWorkspaces.get(entry.tool) ?? new Set()).add(workspace.path));
     const provider = await withTimeout(plugin.open({ ...ctx, features: [...CONSOLE_FEATURES], ...(workspace.path ? { workspace: workspace.path } : {}) }), OPEN_MS, "open()");
     const pp = providerProblems(provider, plugin.manifest);
     if (pp.length) return { ...entry, status: "failed", reason: pp[0] };

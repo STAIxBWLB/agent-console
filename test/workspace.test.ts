@@ -5,16 +5,20 @@ import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import type { ConsoleContext } from "../src/contract.ts";
 import { registerConsoleConformance } from "../src/conformance.ts";
-import { loadPlugins, pluginDir, readWorkspace, scanPlugins, workspaceFile } from "../src/plugins.ts";
+import { dispatchPrincipalAction, dispatchPrincipalSnapshot, loadPlugins, pluginDir, readWorkspace, scanPlugins, workspaceFile } from "../src/plugins.ts";
 import { startServer } from "../src/server.ts";
 import { createDemoPlugin } from "./fixtures/demo-plugin.ts";
 
-const SOURCE = `export default {
-  manifest: { api: 1, tool: "wsp", version: "1.0.0", title: "Workspace probe", panels: [{ id: "probe", title: "Probe" }] },
+const SOURCE = `import { readFile } from "node:fs/promises";
+import { join } from "node:path";
+export default {
+  manifest: { api: 1, tool: "wsp", version: "1.0.0", title: "Workspace probe", panels: [{ id: "probe", title: "Probe" }],
+    capabilities: { principal: { tools: [{ name: "wsp.status", description: "Read status", inputSchema: { type: "object" }, readOnly: true }] } } },
   async open(ctx) {
     globalThis.__wspContext = ctx;
     const set = Boolean(ctx.workspace);
-    return { assets: { js: "export default () => ({})" }, async snapshot() { return { set }; }, async action() { return { ok: true }; } };
+    return { assets: { js: "export default () => ({})" }, async snapshot(input) { if (input.missing) await readFile(join(ctx.workspace, "missing")); return { set }; }, async action() { return { ok: true }; },
+      async principalSnapshot() { return { set }; }, async principalAction() { return { ok: true, set }; } };
   },
 };
 `;
@@ -66,13 +70,22 @@ describe("plugin workspace (#203)", () => {
     expect(JSON.parse(await acon(home, "--json")).plugins[0]).not.toHaveProperty("workspaceProblem");
   });
 
+  test("`..` after a link is resolved as the system does, not by dropping the link", async () => {
+    const parent = temp("acon-ws-parent-");
+    mkdirSync(join(parent, "child"));
+    const link = join(temp("acon-ws-link-"), "link");
+    symlinkSync(join(parent, "child"), link);
+    const { home } = stage({ api: 1, workspace: `${link}/..` });
+    expect(readWorkspace(home, "wsp")).toEqual({ path: parent });
+  });
+
   test("no file means no workspace and no problem", async () => {
     const { home } = stage();
     const { ctx, lines } = await open(home);
     expect(ctx).not.toHaveProperty("workspace");
     expect(ctx.features).toContain("workspace");
     expect(lines).toEqual([]);
-    expect(await acon(home)).not.toContain("without a workspace");
+    expect(await acon(home)).not.toContain("no workspace is passed");
   });
 
   const target = temp("acon-ws-secret-");
@@ -80,6 +93,7 @@ describe("plugin workspace (#203)", () => {
   const cases: [string, unknown, string, ((file: string) => void)?][] = [
     ["a relative path", { api: 1, workspace: "some/dir" }, "workspace must be an absolute path"],
     ["a missing directory", { api: 1, workspace: join(target, "gone") }, "workspace is not an existing directory"],
+    ["a missing directory followed by ..", { api: 1, workspace: `${target}/gone/..` }, "workspace is not an existing directory"],
     ["a file in place of the directory", { api: 1, workspace: import.meta.path }, "workspace is not an existing directory"],
     ["an unknown key", { ...valid, extra: true }, "workspace file has an unknown key; only api and workspace are allowed"],
     ["a file writable by others", valid, "workspace file is writable by others", (file) => chmodSync(file, 0o666)],
@@ -96,10 +110,11 @@ describe("plugin workspace (#203)", () => {
     change?.(file);
     const { ctx, lines } = await open(home);
     expect(ctx).not.toHaveProperty("workspace");
-    expect(lines).toEqual([`wsp: opened without a workspace: ${problem}; correct or remove ${file} and restart acon`]);
+    const next = problem.startsWith("console/workspaces") ? `Make ${dirname(file)} a directory that you own with mode 0700, then restart acon` : `Correct or remove ${file}, then restart acon`;
+    expect(lines).toEqual([`wsp: no workspace is passed: ${problem}. ${next}`]);
     const [json, text] = await Promise.all([acon(home, "--json"), acon(home)]);
-    expect(JSON.parse(json).plugins[0]).toMatchObject({ status: "verified", workspaceProblem: problem });
-    expect(text).toContain(`wsp opens without a workspace: ${problem}`);
+    expect(JSON.parse(json).plugins[0]).toMatchObject({ status: "verified", workspaceProblem: { message: problem, next } });
+    expect(text).toContain(`wsp: no workspace is passed: ${problem}`);
     for (const output of [json, text, ...lines]) expect(output).not.toContain(target);
   });
 
@@ -119,7 +134,8 @@ describe("plugin workspace (#203)", () => {
     const { home } = stage(valid);
     const { entry, ctx } = await open(home);
     expect(ctx.workspace).toBe(target);
-    // The server and both dispatchers see only this entry, so what it lacks cannot reach a browser or a principal.
+    const principal = [await dispatchPrincipalSnapshot(entry, { principal: "p1", panel: "probe" }), await dispatchPrincipalAction(entry, { principal: "p1", tool: "wsp.status", input: {} }, "node")];
+    expect(principal).toEqual([{ set: true }, { ok: true, set: true }]);
     expect(JSON.stringify(entry)).not.toContain(target);
     const server = startServer({ plugins: [entry], version: "t", pluginsDir: pluginDir(home), log() {} });
     try {
@@ -130,7 +146,12 @@ describe("plugin workspace (#203)", () => {
       expect(snapshot).toContain('"set":true');
       const tools = await (await post("/tools", {}, cookie)).text();
       expect(tools).toContain("Workspace probe");
-      for (const body of [snapshot, tools]) expect(body).not.toContain(target);
+      // A plugin that lets a file system error escape: the path is in its message, and the server lists errors in /tools.
+      const failed = await post(`/p/${entry.ref}/snapshot`, { panel: "probe", after: 0, missing: true }, cookie);
+      expect(failed.status).toBe(502);
+      const errors = await (await post("/tools", {}, cookie)).text();
+      expect(errors).toContain("<workspace>/missing");
+      for (const body of [snapshot, tools, await failed.text(), errors]) expect(body).not.toContain(target);
     } finally { await server.stop(); }
   });
 
