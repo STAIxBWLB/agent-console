@@ -1,6 +1,6 @@
 import { Report, MARKERS, markerCell, resolveColor, streamEnv, asciiMarkers, paint, errorSpans, lineSpans, streamWidth, terminalText, wrap, EXIT, type MarkerName, type Role } from "@staix/cli-output";
 import pkg from "../package.json" with { type: "json" };
-import { familyHome, loadPlugins, scanPlugins, type PluginEntry } from "./plugins.ts";
+import { familyHome, loadPlugins, readWorkspace, scanPlugins, type PluginEntry, type WorkspaceProblem } from "./plugins.ts";
 import { startServer } from "./server.ts";
 import { buildStatic, parseStaticNodes, StaticError } from "./static.ts";
 import { loadPets, petDirs } from "./pets.ts";
@@ -439,7 +439,9 @@ export async function main(argv: string[]): Promise<number> {
   }
   const scan = scanPlugins(home);
   if (command === "plugins") {
-    if (flags.has("--json")) output.json({ dir: scan.dir, ...(scan.error ? { error: scan.error } : {}), plugins: scan.entries.map(summary) });
+    const workspaceProblems = new Map<string, WorkspaceProblem>();
+    for (const { tool } of scan.entries) { const { problem } = readWorkspace(home, tool); if (problem) workspaceProblems.set(tool, problem); }
+    if (flags.has("--json")) output.json({ dir: scan.dir, ...(scan.error ? { error: scan.error } : {}), plugins: scan.entries.map((entry) => ({ ...summary(entry), ...(workspaceProblems.has(entry.tool) ? { workspaceProblem: workspaceProblems.get(entry.tool) } : {}) })) });
     else {
       if (scan.error) output.error(scan.error);
       output.report((report) => {
@@ -454,6 +456,10 @@ export async function main(argv: string[]): Promise<number> {
             return [entry.tool, entry.version ?? "-", { text: `${markerCell(marker, report.ascii)} ${entry.status}`, role: MARKERS[marker].role }, entry.diagnostic?.message ?? entry.reason ?? "-"];
           }), 3);
           for (const entry of entries) if (entry.diagnostic) report.bullet("next", entry.diagnostic.next);
+          for (const [tool, problem] of workspaceProblems) {
+            report.bullet("warn", `${tool}: no workspace is passed: ${problem.message}`);
+            report.bullet("next", problem.next);
+          }
         }
       });
     }

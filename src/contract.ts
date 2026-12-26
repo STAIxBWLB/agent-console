@@ -83,12 +83,19 @@ export interface ConsoleContext {
    * `form`s only with "inbox.form" and `result` items only with "inbox.result"; "action.meta" means action() gets `meta`.
    * "queues.v1" advertises the console-only QueueSnapshot contract.
    * "principal" advertises separate principal ports, bounded public results and console-built meta.actor.
+   * "workspace" means this console can pass `workspace`; it does not mean that one is set.
    */
   features?: readonly string[];
+  /**
+   * The one workspace directory of this tool (#203): the resolved path named by `console/workspaces/<tool>.json`.
+   * Absent when no valid file names one, and in older consoles (no "workspace" in `features`). Keep it on the server:
+   * never put it in a manifest, snapshot, link or error message.
+   */
+  workspace?: string;
 }
 
 /** Features this console advertises in ConsoleContext.features. */
-export const CONSOLE_FEATURES = ["inbox.form", "inbox.result", "action.meta", "principal", "queues.v1"] as const;
+export const CONSOLE_FEATURES = ["inbox.form", "inbox.result", "action.meta", "principal", "queues.v1", "workspace"] as const;
 
 /** Who acted, built by the console from the verified session; the page cannot set it (#27). */
 export interface ActionMeta {

@@ -10,6 +10,7 @@ import { snapshotMaxAge, type SnapshotCache } from "./snapshot-cache.ts";
 
 export const familyHome = (env: Record<string, string | undefined> = process.env): string => env.AGENTHUB_HOME || join(homedir(), ".agenthub");
 export const pluginDir = (home: string): string => join(home, "console", "plugins");
+export const workspaceFile = (home: string, tool: string): string => join(home, "console", "workspaces", `${tool}.json`);
 
 const MANIFEST_MAX = 64 * 1024;
 const OPEN_MS = 5_000;
@@ -206,6 +207,61 @@ function readEntry(file: string): PluginEntry {
   const actual = createHash("sha256").update(readFileSync(real)).digest("hex");
   if (actual !== m.sha256) return { tool, file, version, module: real, status: "stale", reason: `module changed since setup; re-run \`${tool} setup\``, diagnostic: { message: "module changed since setup", next: `${tool} setup` } };
   return { tool, file, version, module: real, sha256: actual, status: "verified" };
+}
+
+/** Why no workspace is passed, and what to do about it. Neither text contains the workspace path. */
+export interface WorkspaceProblem { message: string; next: string }
+
+/**
+ * The workspace directory named for a tool (#203), checked like a registration. A missing file is neither a path nor a
+ * problem. A problem names the file or directory to correct, never the workspace path in it.
+ */
+export function readWorkspace(home: string, tool: string): { path?: string; problem?: WorkspaceProblem } {
+  const file = workspaceFile(home, tool);
+  const dir = dirname(file);
+  const badDir = (message: string) => ({ problem: { message: `console/workspaces ${message}`, next: `Make ${dir} a directory that you own with mode 0700, then restart acon` } });
+  const badFile = (message: string) => ({ problem: { message, next: `Correct or remove ${file}, then restart acon` } });
+  let unreadable = badDir("cannot be read");
+  try {
+    const parent = lstatSync(dir);
+    if (!parent.isDirectory()) return badDir("is not a directory");
+    if (foreignOwner(parent.uid)) return badDir("is not owned by you");
+    if (writableByOthers(parent.mode)) return badDir("is writable by others");
+    const info = lstatSync(file);
+    unreadable = badFile("workspace file cannot be read");
+    if (!info.isFile()) return badFile("workspace file is not a regular file");
+    if (foreignOwner(info.uid)) return badFile("workspace file is not owned by you");
+    if (writableByOthers(info.mode)) return badFile("workspace file is writable by others");
+    if (info.size > MANIFEST_MAX) return badFile("workspace file is larger than 64 KiB");
+    let value: unknown;
+    try { value = JSON.parse(readFileSync(file, "utf8")); }
+    catch (error) { if (error instanceof SyntaxError) return badFile("workspace file is not valid JSON"); throw error; }
+    if (!isPlainObject(value)) return badFile("workspace file must be a JSON object");
+    if (Object.keys(value).some((key) => key !== "api" && key !== "workspace")) return badFile("workspace file has an unknown key; only api and workspace are allowed");
+    const api = apiRangeProblem({ api: value.api });
+    if (api) return badFile(`workspace file: ${api}`);
+    if (typeof value.workspace !== "string" || !isAbsolute(value.workspace)) return badFile("workspace must be an absolute path");
+    try {
+      // The native call resolves `link/..` and `missing/..` as the system does; the default one drops `..` first.
+      const path = realpathSync.native(value.workspace);
+      if (statSync(path).isDirectory()) return { path };
+    } catch (error) {
+      if (["EACCES", "EPERM"].includes((error as NodeJS.ErrnoException).code ?? "")) return { problem: { message: "workspace cannot be opened by the account that runs acon", next: `Give that account access to the directory named in ${file}, then restart acon` } };
+      // Missing: the same answer as a file in its place.
+    }
+    return badFile("workspace is not an existing directory");
+  } catch (error) {
+    return (error as NodeJS.ErrnoException).code === "ENOENT" ? {} : unreadable;
+  }
+}
+
+/** Workspaces passed to each tool's plugin in this process, for `withoutWorkspace` only. */
+const passedWorkspaces = new Map<string, Set<string>>();
+/** A plugin's error text for the browser: a file system error names the workspace the console passed, so take it out. */
+export function withoutWorkspace(tool: string, text: string): string {
+  // Longest first: a later workspace can lie inside an earlier one.
+  for (const path of [...passedWorkspaces.get(tool) ?? []].sort((a, b) => b.length - a.length)) if (path !== "/") text = text.replaceAll(path, "<workspace>");
+  return text;
 }
 
 const validMaxAge = (value: unknown): value is number => typeof value === "number" && Number.isFinite(value) && value >= 0 && value <= 60_000;
@@ -472,7 +528,10 @@ async function loadOne(entry: PluginEntry, ctx: ConsoleContext): Promise<PluginE
     if (!plugin || typeof plugin.open !== "function") return { ...entry, status: "failed", reason: "module exports no console plugin" };
     const problems = manifestProblems(plugin.manifest, entry.tool);
     if (problems.length) return { ...entry, status: "failed", reason: problems[0] };
-    const provider = await withTimeout(plugin.open({ ...ctx, features: [...CONSOLE_FEATURES] }), OPEN_MS, "open()");
+    const workspace = readWorkspace(ctx.home, entry.tool);
+    if (workspace.problem) ctx.log(`${entry.tool}: no workspace is passed: ${workspace.problem.message}. ${workspace.problem.next}`);
+    if (workspace.path) passedWorkspaces.set(entry.tool, (passedWorkspaces.get(entry.tool) ?? new Set()).add(workspace.path));
+    const provider = await withTimeout(plugin.open({ home: ctx.home, log: ctx.log, features: [...CONSOLE_FEATURES], ...(workspace.path ? { workspace: workspace.path } : {}) }), OPEN_MS, "open()");
     const pp = providerProblems(provider, plugin.manifest);
     if (pp.length) return { ...entry, status: "failed", reason: pp[0] };
     // The manifest goes to the browser as JSON; a value that cannot (BigInt, cycles) fails this plugin only.

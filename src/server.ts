@@ -7,7 +7,7 @@ import { PushPoller } from "./push-poll.ts";
 import { SnapshotCache, snapshotMaxAge } from "./snapshot-cache.ts";
 import { canonical } from "./canonical.ts";
 import { ACTION_ID, type ActionMeta, type ActionResult } from "./contract.ts";
-import { ASSET_TYPES, assetResultProblems, dispatchConsoleSnapshot, dispatchConsoleAction, declaresPanel, TimeoutError, withTimeout, type PluginEntry } from "./plugins.ts";
+import { ASSET_TYPES, assetResultProblems, dispatchConsoleSnapshot, dispatchConsoleAction, declaresPanel, TimeoutError, withTimeout, type PluginEntry, withoutWorkspace } from "./plugins.ts";
 import type { PetPackage } from "./pets.ts";
 import { readValidatedImage, readValidatedModel, type AssetPack } from "./assets.ts";
 import { readQueueSnapshot } from "./queue-snapshot.ts";
@@ -170,7 +170,7 @@ export function startServer(options: ServerOptions) {
   const record = (tool: string, where: string, error: unknown) => {
     const message = error instanceof Error ? error.message : String(error);
     log(`${tool} ${where} failed: ${message}`);
-    errors.unshift({ at: new Date(now()).toISOString(), tool, where, message: message.split("\n")[0]!.slice(0, 200) });
+    errors.unshift({ at: new Date(now()).toISOString(), tool, where, message: withoutWorkspace(tool, message).split("\n")[0]!.slice(0, 200) });
     errors.length = Math.min(errors.length, ERRORS);
   };
   for (const problem of options.petProblems ?? []) record("acon", "pet package skipped", new Error(problem));

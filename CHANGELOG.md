@@ -2,6 +2,12 @@
 
 ## [Unreleased]
 
+### Added
+
+- A plugin can work on one workspace directory: the console passes the path named in `console/workspaces/<tool>.json` as `ctx.workspace` and lists `"workspace"` in `ctx.features`. An invalid file never stops the plugin; the log and `acon plugins` name the problem (#203).
+
+  Compatibility: additive in contract api 1. Consoles from 0.2 on ignore the `console/workspaces` directory and load the same plugins as before; plugins that do not read `ctx.workspace` need no change.
+
 ## [0.4.4] - 2026-12-25
 
 ### Added
