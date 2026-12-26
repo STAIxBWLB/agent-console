@@ -245,7 +245,10 @@ export function readWorkspace(home: string, tool: string): { path?: string; prob
       // The native call resolves `link/..` and `missing/..` as the system does; the default one drops `..` first.
       const path = realpathSync.native(value.workspace);
       if (statSync(path).isDirectory()) return { path };
-    } catch { /* missing or unreachable: same answer as a file in its place */ }
+    } catch (error) {
+      if (["EACCES", "EPERM"].includes((error as NodeJS.ErrnoException).code ?? "")) return { problem: { message: "workspace cannot be opened by the account that runs acon", next: `Give that account access to the directory named in ${file}, then restart acon` } };
+      // Missing: the same answer as a file in its place.
+    }
     return badFile("workspace is not an existing directory");
   } catch (error) {
     return (error as NodeJS.ErrnoException).code === "ENOENT" ? {} : unreadable;
@@ -528,7 +531,7 @@ async function loadOne(entry: PluginEntry, ctx: ConsoleContext): Promise<PluginE
     const workspace = readWorkspace(ctx.home, entry.tool);
     if (workspace.problem) ctx.log(`${entry.tool}: no workspace is passed: ${workspace.problem.message}. ${workspace.problem.next}`);
     if (workspace.path) passedWorkspaces.set(entry.tool, (passedWorkspaces.get(entry.tool) ?? new Set()).add(workspace.path));
-    const provider = await withTimeout(plugin.open({ ...ctx, features: [...CONSOLE_FEATURES], ...(workspace.path ? { workspace: workspace.path } : {}) }), OPEN_MS, "open()");
+    const provider = await withTimeout(plugin.open({ home: ctx.home, log: ctx.log, features: [...CONSOLE_FEATURES], ...(workspace.path ? { workspace: workspace.path } : {}) }), OPEN_MS, "open()");
     const pp = providerProblems(provider, plugin.manifest);
     if (pp.length) return { ...entry, status: "failed", reason: pp[0] };
     // The manifest goes to the browser as JSON; a value that cannot (BigInt, cycles) fails this plugin only.

@@ -161,6 +161,22 @@ describe("plugin workspace (#203)", () => {
     } finally { await server.stop(); }
   });
 
+  test("a workspace behind a closed directory is an access problem", () => {
+    const closed = temp("acon-ws-closed-");
+    mkdirSync(join(closed, "inner"));
+    const { home, file } = stage({ api: 1, workspace: join(closed, "inner") });
+    chmodSync(closed, 0o600);
+    try {
+      expect(readWorkspace(home, "wsp")).toEqual({ problem: { message: "workspace cannot be opened by the account that runs acon", next: `Give that account access to the directory named in ${file}, then restart acon` } });
+    } finally { chmodSync(closed, 0o700); }
+  });
+
+  test("a workspace in the caller's context is not passed on", async () => {
+    const { home } = stage();
+    await loadPlugins(scanPlugins(home), { home, log: () => {}, workspace: target });
+    expect(opened()).not.toHaveProperty("workspace");
+  });
+
   test("an error text loses a workspace that lies inside an earlier one", async () => {
     const outer = temp("acon-ws-outer-");
     const inner = join(outer, "inner");
