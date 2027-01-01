@@ -82,6 +82,13 @@ export function textLimit(verb) {
   return verb === "propose" ? 300 : 8000;
 }
 
+function sourceError(reason) {
+  const message = clean(reason).replace(/[.!?;:]+$/, "") || "Hub listing unavailable";
+  // Static transport recovery steps can arrive in either the tool list or a failed snapshot.
+  const advised = /[.;] (?:Its tools retry|enter this node's bearer token|start acon serve|add this shell origin|check its System log|reload the static console)\b/.test(message);
+  return message + (advised || message.endsWith("Check acon plugins") ? "." : ". Check acon plugins.");
+}
+
 export function createFleet(tools, post, scanError) {
   let current = inventory([], [], 0), reading, executing = false;
   const sources = () => tools().filter((s) => (s.rawTool ?? s.tool) === "ahub");
@@ -98,7 +105,7 @@ export function createFleet(tools, post, scanError) {
   async function read() {
     const pending = sources();
     const rows = [], errors = [];
-    if (!pending.length) errors.push(scanError ? clean(scanError) + ". Check acon plugins." : "No Hub source. Check acon plugins and register the Hub plugin.");
+    if (!pending.length) errors.push(scanError ? sourceError(scanError) : "No Hub source. Check acon plugins and register the Hub plugin.");
     // Bound fan-out even in a static shell with many nodes.
     async function worker() {
       while (pending.length) {
@@ -109,7 +116,7 @@ export function createFleet(tools, post, scanError) {
           if (live?.status !== "ready" || live.readOnly !== source.readOnly) throw new Error("Hub source changed");
           rows.push(...batch);
         } catch (error) {
-          errors.push(clean(source.tool) + ": " + (clean(error?.message) || "Hub listing unavailable") + ". Check acon plugins.");
+          errors.push(clean(source.tool) + ": " + sourceError(error?.message));
           for (const row of current.rows) if (row.tool === source.tool)
             rows.push({ ...row, stale: true, actions: [], reasons: ["Stale listing"] });
         }

@@ -2176,7 +2176,15 @@ function fleetSources() {
 
 const fleetView = createFleetView($("view-fleet"), {
   h, icon, readOnly,
-  fleet: createFleet(fleetSources, (path, body, headers) => post(path, body, headers, staticTransport ? undefined : AbortSignal.timeout(35000))),
+  fleet: createFleet(fleetSources, async (path, body, headers) => {
+    const reply = await post(path, body, headers, staticTransport ? undefined : AbortSignal.timeout(35000));
+    if (staticTransport && path.endsWith("/snapshot") && (reply.status === 401 || reply.status === 403)) {
+      // The node's JSON error can omit the transport's reconnect instructions.
+      const node = staticTransport.nodes.find(n => path.startsWith("/p/" + n.id + ":"));
+      if (node?.status === "unauthorized") return { status: reply.status, data: { error: node.detail } };
+    }
+    return reply;
+  }),
 });
 
 const queuesView = createQueuesView($("view-queues"), {
