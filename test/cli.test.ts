@@ -218,6 +218,11 @@ describe("acon setup launchd (#45 AC3)", () => {
     expect(reloadAgent(silent, "gui/501", "x", "/p.plist", 0, () => {})).toBe("launchctl bootstrap failed (5)");
   });
 
+  test("reports a signal when launchctl bootstrap has no exit code", () => {
+    const run = (command: string) => ({ exitCode: command === "bootstrap" ? null : 113, stderr: "" });
+    expect(reloadAgent(run, "gui/501", "x", "/p.plist")).toBe("launchctl bootstrap failed (terminated by a signal)");
+  });
+
   test("refuses what serve would refuse, a bad label and a missing subcommand", async () => {
     const off = await runCli(["setup", "launchd", "--host", "0.0.0.0", "--origin", "https://console.example.com"]);
     expect(off.code).toBe(2);
