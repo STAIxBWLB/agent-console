@@ -938,7 +938,7 @@ describe("inbox answers and seen receipts (#27)", () => {
     const draft = draftFor("ask:q9");
     expect(draft.q.constructor).toBeUndefined();
     for (const q of odd.questions) draft.q[q.id] = { selected: ["a"] };
-    expect(JSON.parse(JSON.stringify(formAnswers(odd, draft).answers))).toEqual({ constructor: { selected: ["a"] }, __proto__: { selected: ["a"] }, toString: { selected: ["a"] } });
+    expect(JSON.parse(JSON.stringify(formAnswers(odd, draft).answers))).toEqual({ constructor: { selected: ["a"] }, ["__proto__"]: { selected: ["a"] }, toString: { selected: ["a"] } });
   });
 
   test("the review step never submits a draft that lost an answer under it", () => {
