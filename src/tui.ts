@@ -158,7 +158,7 @@ export async function runTui(fleet: Fleet, input: NodeJS.ReadStream = process.st
         const parts: Part[] = [selectedPeer ? "> " : "  "];
         if (compact) {
           const counts = (p.queued ? " q:" + p.queued : "") + (p.needsReview ? " !:" + p.needsReview : "");
-          const budget = Math.max(1, cols - 3 - width(clean(p.state)) - counts.length);
+          const budget = Math.max(8, cols - 3 - width(clean(p.state)) - counts.length);
           parts.push(cell(p.id, budget), " ", state(p.state), counts);
         } else {
           parts.push("  ", cell(p.id, size), "  ", state(p.state, 9), "  ", number(String(p.queued), 6),
