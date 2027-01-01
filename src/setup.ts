@@ -57,7 +57,7 @@ export function stableBun(execPath: string, pathEnv = "", tempRoots = [tmpdir(),
   return execPath;
 }
 
-export type Launchctl = (...argv: string[]) => { exitCode: number; stderr: string };
+export type Launchctl = (...argv: string[]) => { exitCode: number | null; stderr: string };
 
 /**
  * `bootout` returns before a running agent is gone, and a `bootstrap` then fails with error 5 (#56):
