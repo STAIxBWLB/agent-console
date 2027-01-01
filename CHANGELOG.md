@@ -2,6 +2,10 @@
 
 ## [Unreleased]
 
+### Changed
+
+- Fleet keeps the recovery instructions from unavailable nodes without adding an unrelated plugin hint. In narrow terminals, peer IDs use the space left after the state and counts so similar IDs stay distinct when they fit (#205).
+
 ### Added
 
 - A plugin can work on one workspace directory: the console passes the path named in `console/workspaces/<tool>.json` as `ctx.workspace` and lists `"workspace"` in `ctx.features`. An invalid file never stops the plugin; the log and `acon plugins` name the problem (#203).
