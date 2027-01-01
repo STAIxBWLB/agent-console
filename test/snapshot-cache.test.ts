@@ -58,6 +58,24 @@ test("explicit error objects pass through without caching; zero TTL only coalesc
   expect(cache.diagnostics().entries).toBe(0);
 });
 
+test("pending console and principal reads of identical input finish independently", async () => {
+  const cache = new SnapshotCache({ now: () => 0 });
+  const slow = Promise.withResolvers<Record<string, unknown>>();
+  const person = request(() => slow.promise);
+  const consoleRead = cache.read(person);
+  const principal = { ...person, namespace: "principal" as const, load: async () => ({ source: "principal" }) };
+  const principalRead = cache.read(principal);
+  try {
+    await tick();
+    expect(cache.diagnostics().entries).toBe(1);
+    expect((await principalRead).value).toEqual({ source: "principal" });
+  } finally {
+    slow.resolve({ source: "console" });
+  }
+  expect((await consoleRead).value).toEqual({ source: "console" });
+  expect(await cache.read(principal)).toMatchObject({ status: "hit", value: { source: "principal" } });
+});
+
 test("two fake-clock viewers poll at most once per key per TTL or poll interval", async () => {
   for (const ttlMs of [2000, 6000]) {
     let now = 0, calls = 0;
@@ -167,7 +185,56 @@ async function httpFixture(reply?: Record<string, unknown>) {
     const cookie = /acon_ui_\d+=[0-9a-f]+/.exec(login.headers.get("set-cookie") ?? "")![0];
     return (route: string, body: Record<string, unknown>, headers: Record<string, string> = {}) => fetch(`${server.origin}${route}`, { method: "POST", headers: { Origin: server.origin, "Content-Type": "application/json", Cookie: cookie, ...headers }, body: JSON.stringify(body) });
   };
-  return { server, viewer, inputs, get calls() { return calls; }, advance(value: number) { now = value; }, fail() { fail = true; } };
+  return { server, viewer, inputs, provider, manifest: plugin.manifest, get calls() { return calls; }, advance(value: number) { now = value; }, fail() { fail = true; } };
+}
+
+for (const [name, next, fresh] of [
+  ["same revision shares one pending read", "old", false],
+  ["a changed revision alone still shares the pending read", "new", false],
+  ["X-Acon-Fresh starts a new read after a revision change", "new", true],
+] as const) {
+  test(`zero TTL: ${name}`, async () => {
+    const { viewer, provider, manifest } = await httpFixture();
+    manifest.panels.find((p) => p.id === "notes")!.maxAgeMs = 0;
+    manifest.capabilities = { ...manifest.capabilities, revision: true };
+    const gate = Promise.withResolvers<void>();
+    const entered = Promise.withResolvers<void>();
+    const reads: string[] = [];
+    let revision = "old";
+    provider.revision = async () => ({ notes: revision });
+    provider.snapshot = async () => {
+      const captured = revision;
+      reads.push(captured);
+      entered.resolve();
+      if (captured === "old") await gate.promise;
+      return { revision: captured };
+    };
+    const post = await viewer();
+    const snapshot = (headers = {}) => post("/p/demo/snapshot", { panel: "notes" }, headers).then((r) => r.json());
+    const first = snapshot();
+    await entered.promise;
+    let second: Promise<unknown>;
+    try {
+      revision = next;
+      const check = await post("/p/demo/revision", { scopes: ["notes"] });
+      expect(await check.json()).toEqual({ notes: next });
+      second = snapshot(fresh ? { "X-Acon-Fresh": "1" } : {});
+      // Both requests must reach the cache before we release the old read.
+      const misses = async () => (await (await post("/tools", {})).json()).snapshotCache.metrics[0].misses;
+      const deadline = Date.now() + 1000;
+      let count = await misses();
+      while (count < 2 && Date.now() < deadline) { await tick(); count = await misses(); }
+      expect(count).toBe(2);
+      expect(reads).toEqual(fresh ? ["old", "new"] : ["old"]);
+      if (fresh) expect(await second).toEqual({ revision: "new" });
+    } finally {
+      gate.resolve();
+    }
+    expect(await first).toEqual({ revision: "old" });
+    expect(await second).toEqual({ revision: fresh ? "new" : "old" });
+    expect(await snapshot()).toEqual({ revision: next });
+    expect(reads).toHaveLength(fresh ? 3 : 2);
+  });
 }
 
 test("HTTP viewers share hits, receive stale envelopes/age and System diagnostics", async () => {

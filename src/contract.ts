@@ -24,7 +24,7 @@ export interface ConsolePanelManifest {
    * decisions, research or reviews). Without a recognized name, use the tool default or generic glyph.
    */
   icon?: string;
-  /** maxAgeMs opts a panel into snapshot reuse for 0-60000 ms; 0 disables reuse. */
+  /** maxAgeMs controls reuse for 0-60000 ms. At 0, identical concurrent reads can still share a pending call. */
   panels: { id: string; title: string; icon?: string; order?: number; maxAgeMs?: number }[];
   /** Palette entries; each runs action({...input, action}) through the same confirm path as a verb. */
   commands?: ConsoleCommand[];
@@ -33,7 +33,7 @@ export interface ConsolePanelManifest {
   capabilities?: {
     /** Additional console snapshot ids that are not navigation panels. */
     reads?: string[];
-    /** Opt into opaque per-panel revision checks for console polling. */
+    /** Opt into per-panel revision checks for shell polling. The poll token does not enter the snapshot cache key. */
     revision?: boolean;
     actions?: string[];
     confirm?: boolean;
@@ -116,7 +116,10 @@ export interface ConsoleProvider {
   /** panel.js is an ES module: `export default (host) => ({ show(panelId, params), hide(), destroy() })`. */
   assets: { js: string; css?: string };
   snapshot(input: { after: number; panel: string } & Record<string, unknown>): Promise<Record<string, unknown>>;
-  /** Up to 20 panel scopes; unknown or unreadable scopes return "0". Values are compared only for equality. */
+  /**
+   * Return an opaque string for each of up to 20 panel scopes, or "0" for an unknown or unreadable scope.
+   * Change the token whenever the panel's snapshot can change. The shell compares tokens only for equality.
+   */
   revision?(scopes: string[]): Promise<Record<string, string>>;
   /** `meta` is present when the console advertises "action.meta"; tools use it as evidence of who acted, under their own rules. */
   action(input: { action: string; confirmed?: true; fingerprint?: string } & Record<string, unknown>, meta?: ActionMeta): Promise<ActionResult>;
@@ -380,6 +383,10 @@ export interface ConsoleHost {
   mount: PanelElement;
   ui: ConsoleUi;
   theme: { mode: "light" | "dark"; tokens: Record<string, string> };
+  /**
+   * Direct reads return to the caller even if the view has changed. Capture the target and revision
+   * for each request, include any selectors the provider needs in extra, and discard superseded replies.
+   */
   snapshot(extra?: Record<string, unknown>): Promise<Record<string, unknown>>;
   action(input: { action: string } & Record<string, unknown>): Promise<ActionResult | ({ ok: true } & Record<string, unknown>)>;
   navigate(tool: string, panel: string, params?: Record<string, string>): void;
