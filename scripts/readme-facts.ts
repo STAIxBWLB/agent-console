@@ -19,11 +19,13 @@ const PRODUCERS = [
   { tool: "ahub", repo: "agent-hub", register: "`ahub setup`", api: 1, pin: "0.4.4" },
   { tool: "amem", repo: "agent-mem", register: "`amem setup console --apply` (npm)", api: 1, pin: "0.1.3" },
   { tool: "vmem", repo: "vault-mem", register: "`vmem setup <target> --apply` (npm, targets outside Suite)", api: 1, pin: "commit 84bcac0 (after 0.2.0, before 0.3.0)" },
+  { tool: "vmem", repo: "vault-mem-ui", register: "`asuite sync --tools vmem-ui --hosts console --apply`", api: 1, pin: "commit 8babe31 (after 0.2.0, before 0.3.0)" },
   { tool: "ares", repo: "agent-research", register: "`ares setup console --apply` (npm)", api: 1, pin: "commit 27e4f89 (0.1.2)" },
   { tool: "atex", repo: "agent-tex", register: "`atex setup console --apply`", api: 1, pin: "0.4.0" },
   { tool: "asrv", repo: "agent-server", register: "Manual manifest at `$AGENTHUB_HOME/console/plugins/asrv.json`", api: 1, pin: "0.4.1" },
   { tool: "arev", repo: "agent-review", register: "`arev setup console --apply` (npm)", api: 1, pin: "0.2.0" },
   { tool: "adec", repo: "agent-decide", register: "`adec setup console --apply` (npm)", api: 1, pin: "0.2.0" },
+  { tool: "askill", repo: "agent-skills", register: "`askill setup console --apply`", api: 1, pin: "0.2.0" },
   { tool: "achan", repo: "agent-channels", register: "Manual manifest at `$AGENTHUB_HOME/console/plugins/achan.json`", api: 1, pin: "Not documented" },
   { tool: "ajob", repo: "agent-jobs", register: "Not documented", api: 1, pin: "Not documented" },
 ];
