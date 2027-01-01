@@ -8,6 +8,10 @@
 
   Compatibility: additive in contract api 1. Consoles from 0.2 on ignore the `console/workspaces` directory and load the same plugins as before; plugins that do not read `ctx.workspace` need no change.
 
+### Fixed
+
+- Usage checks every public quota window and credit entry for warnings, including those beyond the first 200 rows. The Account pace and Credits tables each report how many rows they omit (#194).
+
 ## [0.4.4] - 2026-12-25
 
 ### Added

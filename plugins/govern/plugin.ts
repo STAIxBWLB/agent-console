@@ -52,7 +52,7 @@ function label(input: unknown): string | null {
 
 function rows<T>(data: JsonObject, key: string, project: (row: JsonObject) => T): T[] | null {
   const list = field(data, key);
-  return Array.isArray(list) ? list.slice(0, MAX_ROWS).flatMap((entry) => {
+  return Array.isArray(list) ? list.flatMap((entry) => {
     const row = object(entry);
     return row ? [project(row)] : [];
   }) : null;
@@ -95,7 +95,14 @@ function status(data: JsonObject, now: number) {
     const row = object(entry);
     return row && field(row, "state") !== "ok";
   });
-  return { accounts, credits, warnings, incomplete };
+  // Limit only the tables. Warnings cover every public reading in the bounded status output.
+  return {
+    accounts: accounts?.slice(0, MAX_ROWS) ?? null,
+    credits: credits?.slice(0, MAX_ROWS) ?? null,
+    omittedAccounts: Math.max(0, (accounts?.length ?? 0) - MAX_ROWS),
+    omittedCredits: Math.max(0, (credits?.length ?? 0) - MAX_ROWS),
+    warnings, incomplete,
+  };
 }
 
 function count(value: unknown): number | null {

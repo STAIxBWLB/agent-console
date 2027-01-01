@@ -9,6 +9,8 @@ export default function governPanel(host) {
   const { ui } = host;
   const panel = ui.h("section", { "aria-label": "Usage readings", "data-govern": "usage" });
   host.mount.append(panel);
+  const omitted = (table, n) => n > 0
+    ? [ui.notice(`The ${table} table omits ${count(n)} ${n === 1 ? "row" : "rows"}. Warnings include those readings.`)] : [];
   function section(caption, headings, source, format) {
     if (!source) return ui.h("section", {}, ui.h("h2", { text: caption }), ui.notice("Unknown. Check the governor output for missing or invalid readings."));
     if (!source.length) return ui.h("section", {}, ui.h("h2", { text: caption }), ui.empty("No readings reported."));
@@ -26,8 +28,10 @@ export default function governPanel(host) {
       ...warnings,
       ...(status.unknown ? [ui.notice(`Status unknown. ${status.unknown}. Check asuite govern status on the console host.`)] : [
         ...(status.incomplete ? [ui.notice("Some readings are unavailable. Check the sources in asuite govern status.", "warn")] : []),
+        ...omitted("Account pace", status.omittedAccounts),
         section("Account pace", ["Account", "Pace", "Used", "Tool", "Window", "Reset (UTC)", "Exhaustion (UTC)"], status.accounts, (row) =>
           [value(row.label), percent(row.pace), percent(row.usedFraction), value(row.tool), value(row.window), date(row.resetAt), date(row.projectedExhaustionAt)]),
+        ...omitted("Credits", status.omittedCredits),
         section("Credits", ["Credit", "Balance ($)", "Monthly cap ($)", "Expiry (UTC)", "Days left"], status.credits, (row) =>
           [value(row.label), value(row.balance), value(row.monthlyCap), date(row.expiresAt), value(row.daysLeft)]),
       ]),
