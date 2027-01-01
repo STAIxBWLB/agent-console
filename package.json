@@ -9,7 +9,7 @@
     "url": "git+https://github.com/STAIxBWLB/agent-console.git"
   },
   "engines": {
-    "bun": ">=1.4.4"
+    "bun": ">=1.5.0"
   },
   "devDependencies": {
     "@mermaid-js/tiny": "12.2.0",
