@@ -2,6 +2,8 @@
 
 ## [Unreleased]
 
+## [0.4.6] - 2027-01-01
+
 ### Fixed
 
 - `acon serve` behind a cookie-based sign-in proxy such as Cloudflare Access now loads its web app manifest. The browser requested it without cookies, so the proxy redirected it to the login page and the Home Screen install had no manifest (#117).
