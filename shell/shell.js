@@ -2790,7 +2790,8 @@ async function boot() {
     // acon serve has no ticket: the verified identity is the session, and /session says so.
     const r = await post("/session", {});
     state.serve = r.status === 200 && r.data?.mode === "serve";
-    if (state.serve) document.head.append(h("link", { rel: "manifest", href: "/manifest.webmanifest" }));
+    // Browsers fetch a manifest without cookies by default, which a sign-in proxy redirects to its login page.
+    if (state.serve) document.head.append(h("link", { rel: "manifest", crossorigin: "use-credentials", href: "/manifest.webmanifest" }));
   }
   if (!(await loadTools())) { if (!state.ended) endSession("The console could not start."); return; }
   state.nextTools = Date.now() + TOOLS_MS;

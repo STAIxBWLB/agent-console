@@ -77,3 +77,14 @@ test("a refused push service shows the server's supported-browser guidance", asy
   expect(api.pushState.status).toBe("off");
   expect(api.pushState.message).toContain("Chrome, Firefox, Safari or Edge");
 });
+
+test("the manifest link sends credentials so an install works behind a sign-in proxy", () => {
+  const line = source.split("\n").find((text) => text.includes('rel: "manifest"'));
+  const run = (serve: boolean) => {
+    const links: unknown[] = [];
+    runInNewContext(line!, { state: { serve }, h: (tag: string, props: object) => ({ tag, ...props }), document: { head: { append: (link: unknown) => { links.push(link); } } } });
+    return links;
+  };
+  expect(run(true)).toEqual([{ tag: "link", rel: "manifest", crossorigin: "use-credentials", href: "/manifest.webmanifest" }]);
+  expect(run(false)).toEqual([]);
+});
