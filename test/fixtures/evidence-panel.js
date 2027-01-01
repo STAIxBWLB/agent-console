@@ -1,5 +1,5 @@
-// Direct reads belong to the view that requested them. Each show gets its own
-// identity, even when the user returns to a previously selected revision.
+// This example reads only on show() and does not live-update. Each request
+// captures its own selection, including the revision to read.
 export default function evidencePanel(host) {
   const { ui, mount } = host;
   let active;
@@ -11,8 +11,10 @@ export default function evidencePanel(host) {
       mount.replaceChildren(ui.notice("Loading checks..."));
       const reply = await host.snapshot(request).catch(() => null);
       if (active !== request) return;
-      if (!Array.isArray(reply?.rows)) {
-        mount.replaceChildren(ui.notice("Checks could not load. Reopen this panel to retry.", "err"));
+      if (reply?.ok === false || !Array.isArray(reply?.rows)) {
+        const cause = (typeof reply?.error === "string" && reply.error.trim()) || "The snapshot request failed. Check System for details.";
+        const message = /[.!?]$/.test(cause) ? cause : `${cause}.`;
+        mount.replaceChildren(ui.notice(`${message} Reopen this panel to retry.`, "err"));
         return;
       }
       const rows = reply.rows;

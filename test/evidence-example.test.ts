@@ -30,7 +30,7 @@ async function example(run: (panel: {
   mount: KitNode;
   requests: Input[];
   holdFirst: ReturnType<typeof Promise.withResolvers<void>>;
-}) => Promise<void>) {
+}) => Promise<void>, firstFailure?: { status: number; data: { ok: false; error?: unknown } }) {
   const home = mkdtempSync(join(tmpdir(), "acon-evidence-"));
   try {
     const plugin = createEvidencePlugin();
@@ -38,7 +38,8 @@ async function example(run: (panel: {
     expect(manifestProblems(plugin.manifest)).toEqual([]);
     expect(providerProblems(provider, plugin.manifest)).toEqual([]);
     expect(plugin.manifest.capabilities?.actions ?? []).toEqual([]);
-    expect(await provider.revision!(["checks", "missing"])).toEqual({ checks: "dataset-1", missing: "0" });
+    expect(plugin.manifest.capabilities?.revision).toBeUndefined();
+    expect(provider.revision).toBeUndefined();
     const action = spyOn(provider, "action");
     const runAction = mock();
     const mount = new KitNode("div");
@@ -57,9 +58,9 @@ async function example(run: (panel: {
         expect(path).toBe("/p/evidence/snapshot");
         requests.push(input);
         const first = requests.length === 1;
-        const data = await provider.snapshot(input);
+        const reply = first && firstFailure ? firstFailure : { status: 200, data: await provider.snapshot(input) };
         if (first) await holdFirst.promise;
-        return { status: 200, data };
+        return reply;
       },
     });
     await run({ show: (params) => panel.show("checks", params), hide: panel.hide, mount, requests, holdFirst });
@@ -109,6 +110,38 @@ for (const [field, next, expected] of [
       expect(mount.walk().map((node) => node.textContent)).not.toContain("Warnings");
     }));
 }
+
+const unreachable = "The console server is not reachable.";
+const fallback = "The snapshot request failed. Check System for details.";
+for (const [name, status, error, expected] of [
+  ["unreachable server", 0, unreachable, unreachable],
+  ["provider failure", 502, "evidence could not refresh; details are in System", "evidence could not refresh; details are in System."],
+  ["blank error", 502, "   ", fallback],
+  ["non-text error", 502, { detail: "private" }, fallback],
+] as const) {
+  test(`direct read shows the cause and retry step for ${name}`, () =>
+    example(async ({ show, mount, holdFirst }) => {
+      holdFirst.resolve();
+      await show({});
+      expect(mount.children).toHaveLength(1);
+      const notice = mount.children[0]!;
+      expect(notice.textContent).toBe(`${expected} Reopen this panel to retry.`);
+      expect(notice.className.split(" ")).toContain("err");
+      expect(mount.walk().some((node) => node.className.split(" ").includes("ok") || node.textContent.includes("Success"))).toBe(false);
+    }, { status, data: { ok: false, error } }));
+}
+
+test("direct read drops a late failure after a project change", () =>
+  example(async ({ show, mount, holdFirst }) => {
+    const pending = show({ projectId: "alpha" });
+    await show({ projectId: "beta" });
+    expect(mount.walk().map((node) => node.textContent)).toContain("Another project");
+    const current = mount.children;
+    holdFirst.resolve();
+    await pending;
+    expect(mount.children).toBe(current);
+    expect(mount.walk().some((node) => node.textContent.includes(unreachable))).toBe(false);
+  }, { status: 0, data: { ok: false, error: unreachable } }));
 
 test("hiding the example invalidates a pending direct read", () =>
   example(async ({ show, hide, mount, holdFirst }) => {

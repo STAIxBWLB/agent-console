@@ -19,15 +19,10 @@ export function createEvidencePlugin(): ConsolePlugin {
     manifest: {
       api: 1, tool: "evidence", title: "Evidence", version: "1",
       panels: [{ id: "checks", title: "Checks", maxAgeMs: 0 }],
-      capabilities: { revision: true },
     },
     async open() {
       return {
         assets: { js: readFileSync(new URL("./evidence-panel.js", import.meta.url), "utf8") },
-        // The poll token covers this entire fixed dataset. The selected revision is plugin input.
-        async revision(scopes) {
-          return Object.fromEntries(scopes.map((scope) => [scope, scope === "checks" ? "dataset-1" : "0"]));
-        },
         async snapshot(input) {
           const { projectId, taskId, environment, head, revision } = input;
           const rows = observations.filter((row) =>
