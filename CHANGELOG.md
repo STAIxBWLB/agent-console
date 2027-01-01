@@ -2,6 +2,8 @@
 
 ## [Unreleased]
 
+## [0.4.5] - 2027-01-01
+
 ### Changed
 
 - Fleet keeps the recovery instructions from unavailable nodes without adding an unrelated plugin hint. In narrow terminals, peer IDs use the space left after the state and counts so similar IDs stay distinct when they fit (#205).
