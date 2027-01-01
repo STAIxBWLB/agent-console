@@ -3,7 +3,7 @@ import { existsSync, lstatSync, readFileSync, realpathSync, renameSync, rmSync, 
 import { join } from "node:path";
 import { pluginDir, replaceableBy } from "./plugins.ts";
 import { readProject, refreshItems, type GhRunner } from "./tracker-github.ts";
-import { parseTrackerUrl, STATUSES, trackerDirectory, TrackerError, TrackerStore, type TrackerItem } from "./tracker.ts";
+import { parseTrackerTarget, STATUSES, trackerDirectory, TrackerError, TrackerStore, type TrackerItem } from "./tracker.ts";
 
 type Values = Record<string, string[]>;
 const verbs = {
@@ -24,7 +24,7 @@ export function trackerUsage(args: string[], flags: Set<string>, values: Values)
   if (verb === "import") {
     if (!args[1]) return "tracker import needs a project as OWNER/NUMBER";
   } else if (args[1] !== undefined) {
-    try { parseTrackerUrl(args[1]); }
+    try { parseTrackerTarget(verb, args[1]); }
     catch (error) {
       if (error instanceof TrackerError) return error.message;
       throw error;
@@ -96,7 +96,7 @@ export async function trackerCommand(home: string, args: string[], flags: Set<st
     } finally { store.close(); }
   }
   const bulk = verb === "refresh" && target === undefined;
-  const reference = verb === "list" || bulk ? undefined : parseTrackerUrl(target);
+  const reference = verb === "list" || bulk ? undefined : parseTrackerTarget(verb, target);
   const store = new TrackerStore(home, verb === "list" || ((verb === "refresh" || verb === "remove") && !apply));
   try {
     if (verb === "list") {

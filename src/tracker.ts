@@ -3,6 +3,7 @@ import { closeSync, lstatSync, mkdirSync, openSync } from "node:fs";
 import { join } from "node:path";
 
 export class TrackerError extends Error {}
+export const MAX_INT = 2_147_483_647; // GraphQL Int
 export const STATUSES = ["Todo", "In Progress", "Done"] as const;
 export type TrackerStatus = typeof STATUSES[number];
 export interface TrackerSource {
@@ -31,6 +32,15 @@ export function parseTrackerUrl(value: unknown) {
   const repo = (m[1] + "/" + m[2]).toLowerCase();
   const kind: TrackerSource["kind"] = m[3]!.toLowerCase() === "pull" ? "pr" : "issue";
   return { repo, kind, number: Number(m[4]), url: "https://github.com/" + repo + "/" + m[3]!.toLowerCase() + "/" + m[4] };
+}
+
+// Keep legacy references readable and removable even when GitHub cannot query them.
+export function parseTrackerTarget(verb: string | undefined, value: unknown) {
+  const ref = parseTrackerUrl(value);
+  if (verb !== "remove" && ref.number > MAX_INT) {
+    throw new TrackerError("GitHub number exceeds the API limit. Check the issue or PR URL.");
+  }
+  return ref;
 }
 
 function titleText(value: unknown): string {
@@ -129,7 +139,7 @@ export class TrackerStore {
 
   // The plugin compares the preview with the locked row before authorizing the write.
   edit(input: Edit, authorize: (change: Change) => boolean = () => true) {
-    const { url } = parseTrackerUrl(input.url);
+    const { url } = parseTrackerTarget(input.action, input.url);
     return this.db.transaction(() => {
       const before = this.get(url);
       let after: TrackerItem;
