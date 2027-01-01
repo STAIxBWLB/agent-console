@@ -303,6 +303,28 @@ describe("isolated CLI refusals (#142)", () => {
   const root = realpathSync(mkdtempSync("/tmp/acon-errors-"));
   afterAll(() => rmSync(root, { recursive: true, force: true }));
   const cleanEnv = { PATH: process.env.PATH ?? "/usr/bin:/bin", HOME: root, AGENTHUB_HOME: join(root, "hub"), LC_ALL: "en_US.UTF-8", COLUMNS: "80", NO_COLOR: "1" };
+  test("the CLI enforces the Bun minimum declared in engines.bun", () => {
+    expect(pkg.engines.bun).toMatch(/^>=\d+\.\d+\.\d+$/);
+    const floor = pkg.engines.bun.slice(2);
+    const below = floor.split(".").map(Number);
+    const part = below.findLastIndex(n => n > 0);
+    below[part] = below[part]! - 1;
+    below.fill(999, part + 1); // Exercise a high patch of the previous minor when the floor ends in .0.
+    const withVersion = (version: string) => {
+      const preload = join(root, "bun-version.js");
+      writeFileSync(preload, `process.versions.bun = ${JSON.stringify(version)};`);
+      return Bun.spawnSync([process.execPath, "--preload", preload, bin, "--version"], {
+        env: cleanEnv, stdout: "pipe", stderr: "pipe",
+      });
+    };
+    const older = withVersion(below.join("."));
+    expect(older.exitCode).toBe(1);
+    expect(older.stderr.toString()).toContain(`Bun ${pkg.engines.bun} is required`);
+    const minimum = withVersion(floor);
+    expect(minimum.exitCode).toBe(0);
+    expect(minimum.stdout.toString().trim()).toBe(pkg.version);
+  });
+
   const run = async (args: string[], extra: Record<string, string> = {}) => {
     const proc = Bun.spawn([process.execPath, bin, ...args], { env: { ...cleanEnv, ...extra }, stdout: "pipe", stderr: "pipe" });
     const [code, out, err] = await Promise.all([proc.exited, new Response(proc.stdout).text(), new Response(proc.stderr).text()]);
