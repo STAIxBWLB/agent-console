@@ -3,7 +3,7 @@ import { existsSync, lstatSync, readFileSync, realpathSync, renameSync, rmSync, 
 import { join } from "node:path";
 import { pluginDir, replaceableBy } from "./plugins.ts";
 import { readProject, refreshItems, type GhRunner } from "./tracker-github.ts";
-import { parseTrackerTarget, STATUSES, trackerDirectory, TrackerError, TrackerStore, type TrackerItem } from "./tracker.ts";
+import { MAX_INT, parseTrackerTarget, STATUSES, trackerDirectory, TrackerError, TrackerStore, type TrackerItem } from "./tracker.ts";
 
 type Values = Record<string, string[]>;
 const verbs = {
@@ -108,6 +108,9 @@ export async function trackerCommand(home: string, args: string[], flags: Set<st
       const previous = reference === undefined ? store.list() : [store.get(reference.url)];
       const selected = previous.filter((row): row is TrackerItem => row !== null);
       if (selected.length !== previous.length) throw new TrackerError("Item is missing. Run acon tracker add first.");
+      const oversized = bulk && selected.find((item) => item.number > MAX_INT);
+      if (oversized) throw new TrackerError("GitHub number exceeds the API limit for " + oversized.url +
+        ". Drop it from the board with acon tracker remove URL --apply.");
       const sources = await refreshItems(selected.map((item) => item.url), run);
       const result = store.refresh(selected, sources, apply);
       return { applied: apply, total: selected.length, ...result,
