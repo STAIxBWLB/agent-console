@@ -38,7 +38,9 @@ export function parseTrackerUrl(value: unknown) {
 export function parseTrackerTarget(verb: string | undefined, value: unknown) {
   const ref = parseTrackerUrl(value);
   if (verb !== "remove" && ref.number > MAX_INT) {
-    throw new TrackerError("GitHub number exceeds the API limit. Check the issue or PR URL.");
+    const recovery = verb === "move" || verb === "refresh"
+      ? " If it is already on the board, drop it with acon tracker remove URL --apply." : "";
+    throw new TrackerError("GitHub number exceeds the API limit. Check the issue or PR URL." + recovery);
   }
   return ref;
 }

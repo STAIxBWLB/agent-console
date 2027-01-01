@@ -16,7 +16,7 @@
 
 - Usage checks every public quota window and credit entry for warnings, including those beyond the first 200 rows. The Account pace and Credits tables each report how many rows they omit (#194).
 
-- Tracker rejects issue and pull request numbers above 2147483647 before opening the board for `add`, `move` or `refresh`. The panel also rejects these additions. Existing entries remain readable and can be deleted with `acon tracker remove URL --apply` (#193).
+- Tracker rejects issue and pull request numbers above 2147483647 before opening the board for `add`, `move` or `refresh`. The panel refuses to add items with these numbers or move existing entries that have them. Existing entries remain readable and can be deleted with `acon tracker remove URL --apply` (#193).
 
 ## [0.4.4] - 2026-12-25
 
