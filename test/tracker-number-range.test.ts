@@ -24,7 +24,7 @@ for (const url of [issue, issue.replace("/issues/", "/pull/")]) {
     test("tracker refuses before opening the board: " + args.join(" "), () => {
       const result = invoke(...args);
       expect(result.exitCode).toBe(2);
-      expect(result.stderr.toString()).toContain(cause);
+      expect(result.stderr.toString()).toContain(cause + ". Check the issue or PR URL.");
       expect(result.stderr.toString()).toContain("acon help tracker");
       expect(existsSync(join(home, "console"))).toBe(false);
     });
@@ -58,6 +58,11 @@ test("legacy oversized rows stay readable and removable so bulk refresh can resu
   try { store.importItems([manualItem(issue, "Legacy")]); }
   finally { store.close(); }
   expect(invoke("list").stdout.toString()).toContain(issue);
+  const blocked = invoke("refresh");
+  expect(blocked.exitCode).toBe(1);
+  expect(blocked.stderr.toString()).toContain(cause);
+  expect(blocked.stderr.toString()).toContain(issue);
+  expect(blocked.stderr.toString()).toContain("acon tracker remove URL --apply");
   expect(invoke("remove", issue, "--apply").exitCode).toBe(0);
   const result = invoke("refresh", "--json");
   expect(result.exitCode).toBe(0);
