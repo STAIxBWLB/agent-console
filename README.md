@@ -5,7 +5,7 @@
 `acon ui` runs locally (H0). `acon serve` runs an authenticated resident node (H1). `acon build --static` (H2) builds a credential-free shell for independently authenticated H1 nodes.
 
 <!-- facts:package -->
-- Package `@staix/agent-console` 0.4.4, command `acon`. Install: `bun add -g @staix/agent-console`.
+- Package `@staix/agent-console` 0.4.5, command `acon`. Install: `bun add -g @staix/agent-console`.
 - Requires Bun >=1.5.0 (`engines.bun`).
 - Library exports: `@staix/agent-console` (`src/contract.ts`), `@staix/agent-console/contract` (`src/contract.ts`), `@staix/agent-console/conformance` (`src/conformance.ts`), `@staix/agent-console/visual-cases` (`src/visual-cases.ts`).
 - Plugin contract api: 1.
