@@ -1,12 +1,11 @@
 /** Explicit CLI reads only. The node plugin and store have no dependency on gh. */
 import { execFile } from "node:child_process";
-import { parseTrackerUrl, TrackerError, type TrackerInput, type TrackerSource } from "./tracker.ts";
+import { MAX_INT, parseTrackerTarget, parseTrackerUrl, TrackerError, type TrackerInput, type TrackerSource } from "./tracker.ts";
 
 export type GhRunner = (argv: readonly string[]) => Promise<string>;
 export interface ProjectRead { items: TrackerInput[]; archived: number; total: number }
 type Row = Record<string, unknown>;
 const DIRECT_BATCH = 50;
-const MAX_INT = 2_147_483_647; // GraphQL Int
 const fields = `number title state repository { nameWithOwner }
   labels(first:100) { totalCount nodes { name } }
   assignees(first:100) { totalCount nodes { login } }
@@ -181,8 +180,7 @@ export async function readProject(project: string, run: GhRunner = runGh): Promi
 
 /** Use fixed aliases and variables so neither repository names nor URLs become GraphQL syntax. */
 export async function refreshItems(urls: readonly string[], run: GhRunner = runGh): Promise<TrackerSource[]> {
-  const refs = urls.map(parseTrackerUrl);
-  if (refs.some((ref) => ref.number > MAX_INT)) throw new TrackerError("GitHub number exceeds the API limit. Check the issue or PR URL.");
+  const refs = urls.map((url) => parseTrackerTarget("refresh", url));
   if (new Set(refs.map((ref) => ref.url)).size !== refs.length) throw new TrackerError("Repeated GitHub reference. Supply each item once.");
   const items: TrackerSource[] = [];
   for (let start = 0; start < refs.length; start += DIRECT_BATCH) {
