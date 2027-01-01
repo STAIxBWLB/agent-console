@@ -31,7 +31,7 @@ Two rows share the tool ID `vmem`. The `vault-mem` plugin provides the vault pan
 | `adec` | [agent-decide](https://github.com/STAIxBWLB/agent-decide) | `adec setup console --apply` (npm) | 1 | 0.2.0 |
 | `askill` | [agent-skills](https://github.com/STAIxBWLB/agent-skills) | `askill setup console --apply` | 1 | 0.2.0 |
 | `achan` | [agent-channels](https://github.com/STAIxBWLB/agent-channels) | Manual manifest at `$AGENTHUB_HOME/console/plugins/achan.json` | 1 | Not documented |
-| `ajob` | [agent-jobs](https://github.com/STAIxBWLB/agent-jobs) | Not documented | 1 | Not documented |
+| `ajob` | [agent-jobs](https://github.com/STAIxBWLB/agent-jobs) | `asuite sync --tools ajob --apply` (ajob releases after 0.4.0 that declare a panel) | 1 | Not documented |
 <!-- /facts:producers -->
 
 ## Install

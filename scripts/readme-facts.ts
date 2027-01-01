@@ -27,7 +27,7 @@ const PRODUCERS = [
   { tool: "adec", repo: "agent-decide", register: "`adec setup console --apply` (npm)", api: 1, pin: "0.2.0" },
   { tool: "askill", repo: "agent-skills", register: "`askill setup console --apply`", api: 1, pin: "0.2.0" },
   { tool: "achan", repo: "agent-channels", register: "Manual manifest at `$AGENTHUB_HOME/console/plugins/achan.json`", api: 1, pin: "Not documented" },
-  { tool: "ajob", repo: "agent-jobs", register: "Not documented", api: 1, pin: "Not documented" },
+  { tool: "ajob", repo: "agent-jobs", register: "`asuite sync --tools ajob --apply` (ajob releases after 0.4.0 that declare a panel)", api: 1, pin: "Not documented" },
 ];
 
 
