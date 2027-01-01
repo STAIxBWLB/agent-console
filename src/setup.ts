@@ -57,7 +57,7 @@ export function stableBun(execPath: string, pathEnv = "", tempRoots = [tmpdir(),
   return execPath;
 }
 
-export type Launchctl = (...argv: string[]) => { exitCode: number; stderr: string };
+export type Launchctl = (...argv: string[]) => { exitCode: number | null; stderr: string };
 
 /**
  * `bootout` returns before a running agent is gone, and a `bootstrap` then fails with error 5 (#56):
@@ -70,7 +70,7 @@ export function reloadAgentDiagnostic(run: Launchctl, domain: string, label: str
   run("bootout", `${domain}/${label}`); // not loaded yet is fine
   for (let waited = 0; waited < timeoutMs && run("print", `${domain}/${label}`).exitCode === 0; waited += 200) sleep(200);
   const boot = run("bootstrap", domain, file);
-  return boot.exitCode === 0 ? undefined : { message: `launchctl bootstrap failed (${boot.exitCode})${boot.stderr.trim() ? `: ${boot.stderr.trim()}` : ""}`, next: `launchctl print ${domain}/${label}` };
+  return boot.exitCode === 0 ? undefined : { message: `launchctl bootstrap failed (${boot.exitCode ?? "terminated by a signal"})${boot.stderr.trim() ? `: ${boot.stderr.trim()}` : ""}`, next: `launchctl print ${domain}/${label}` };
 }
 
 const xml = (s: string) => s.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");

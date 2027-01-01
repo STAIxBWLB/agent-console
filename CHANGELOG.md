@@ -12,7 +12,13 @@
 
   Compatibility: additive in contract api 1. Consoles from 0.2 on ignore the `console/workspaces` directory and load the same plugins as before; plugins that do not read `ctx.workspace` need no change.
 
+### Compatibility
+
+- Install Bun 1.5.0 or later on the host before installing a release that includes this change. CI and the container image now use Bun 1.5.0 (#196).
+
 ### Fixed
+
+- When a signal stops `launchctl bootstrap`, `acon setup launchd --apply` now reports `launchctl bootstrap failed (terminated by a signal)` (#196).
 
 - Usage checks every public quota window and credit entry for warnings, including those beyond the first 200 rows. The Account pace and Credits tables each report how many rows they omit (#194).
 

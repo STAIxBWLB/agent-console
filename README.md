@@ -6,7 +6,7 @@ Status: H0 (`acon ui`, local mode) and H1 (`acon serve`, an authenticated reside
 
 <!-- facts:package -->
 - Package `@staix/agent-console` 0.4.4, command `acon`. Install: `bun add -g @staix/agent-console`.
-- Requires Bun >=1.4.4 (`engines.bun`).
+- Requires Bun >=1.5.0 (`engines.bun`).
 - Library exports: `@staix/agent-console` (`src/contract.ts`), `@staix/agent-console/contract` (`src/contract.ts`), `@staix/agent-console/conformance` (`src/conformance.ts`), `@staix/agent-console/visual-cases` (`src/visual-cases.ts`).
 - Plugin contract api: 1.
 <!-- /facts:package -->
@@ -24,7 +24,7 @@ The known producers, the contract api their registrations declare and the agent-
 
 ## Install
 
-Choose one installation method. Both use [Bun](https://bun.sh) 1.4.4 or later.
+Choose one installation method. Both use [Bun](https://bun.sh) 1.5.0 or later.
 
 ### Standalone install
 
