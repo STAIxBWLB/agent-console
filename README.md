@@ -16,10 +16,16 @@ The known producers, the contract api their registrations declare and the agent-
 <!-- facts:producers -->
 | Tool | Repository | Registers with | Contract api | Pins agent-console |
 | --- | --- | --- | --- | --- |
-| `ahub` | [agent-hub](https://github.com/STAIxBWLB/agent-hub) | `ahub setup` | 1 | 0.1.3 |
-| `amem` | [agent-mem](https://github.com/STAIxBWLB/agent-mem) | `amem setup console --apply` | 1 | 0.1.3 |
-| `vmem` | [vault-mem](https://github.com/STAIxBWLB/vault-mem) | `vmem setup <host> --apply` | 1 | commit 4c4c1e0 (after 0.1.0, before 0.1.1) |
-| `ares` | [agent-research](https://github.com/STAIxBWLB/agent-research) | `ares setup console --apply` | 1 | commit 27e4f89 (0.1.2) |
+| `ahub` | [agent-hub](https://github.com/STAIxBWLB/agent-hub) | `ahub setup` | 1 | 0.4.4 |
+| `amem` | [agent-mem](https://github.com/STAIxBWLB/agent-mem) | `amem setup console --apply` (npm) | 1 | 0.1.3 |
+| `vmem` | [vault-mem](https://github.com/STAIxBWLB/vault-mem) | `vmem setup <target> --apply` (npm, targets outside Suite) | 1 | commit 84bcac0 (after 0.2.0, before 0.3.0) |
+| `ares` | [agent-research](https://github.com/STAIxBWLB/agent-research) | `ares setup console --apply` (npm) | 1 | commit 27e4f89 (0.1.2) |
+| `atex` | [agent-tex](https://github.com/STAIxBWLB/agent-tex) | `atex setup console --apply` | 1 | 0.4.0 |
+| `asrv` | [agent-server](https://github.com/STAIxBWLB/agent-server) | Manual manifest at `$AGENTHUB_HOME/console/plugins/asrv.json` | 1 | 0.4.1 |
+| `arev` | [agent-review](https://github.com/STAIxBWLB/agent-review) | `arev setup console --apply` (npm) | 1 | 0.2.0 |
+| `adec` | [agent-decide](https://github.com/STAIxBWLB/agent-decide) | `adec setup console --apply` (npm) | 1 | 0.2.0 |
+| `achan` | [agent-channels](https://github.com/STAIxBWLB/agent-channels) | Manual manifest at `$AGENTHUB_HOME/console/plugins/achan.json` | 1 | Not documented |
+| `ajob` | [agent-jobs](https://github.com/STAIxBWLB/agent-jobs) | Not documented | 1 | Not documented |
 <!-- /facts:producers -->
 
 ## Install
