@@ -1,8 +1,8 @@
 # agent-console
 
-`acon` is a local web console for the agent tool family: agent-hub (agents and tasks), agent-mem (memory), vault-mem (knowledge vault) and agent-research (research). Each tool contributes panels as a plugin. The console adds what no single tool has: one inbox of everything waiting for you, a command palette across tools, and one confirm dialog for every destructive action.
+`acon` is a local web console for the agent tool family. Plugins add panels to a shared console with one inbox, a command palette across tools and a confirmation dialog for destructive actions. See the [plugin table](#plugin-producers) for registration instructions.
 
-Status: H0 (`acon ui`, local mode) and H1 (`acon serve`, an authenticated resident node). agent-hub, agent-mem, vault-mem and agent-research register their plugins (table below); a fixture plugin in `test/fixtures/` shows the contract. H2 (`acon build --static`) serves a credential-free shell over independently authenticated H1 nodes.
+`acon ui` runs locally (H0). `acon serve` runs an authenticated resident node (H1). `acon build --static` (H2) builds a credential-free shell for independently authenticated H1 nodes.
 
 <!-- facts:package -->
 - Package `@staix/agent-console` 0.4.4, command `acon`. Install: `bun add -g @staix/agent-console`.
@@ -11,15 +11,27 @@ Status: H0 (`acon ui`, local mode) and H1 (`acon serve`, an authenticated reside
 - Plugin contract api: 1.
 <!-- /facts:package -->
 
-The known producers, the contract api their registrations declare and the agent-console version each one pins (checked by hand in each repository; see `scripts/readme-facts.ts`):
+## Plugin producers
+
+The table lists each plugin's registration method, contract API and agent-console pin. These details are checked manually in each repository and recorded in `scripts/readme-facts.ts`. A fixture plugin in `test/fixtures/` shows the contract.
+
+Two rows share the tool ID `vmem`. The `vault-mem` plugin provides the vault panels. `vault-mem-ui` wraps that plugin and adds a graph panel.
 
 <!-- facts:producers -->
 | Tool | Repository | Registers with | Contract api | Pins agent-console |
 | --- | --- | --- | --- | --- |
-| `ahub` | [agent-hub](https://github.com/STAIxBWLB/agent-hub) | `ahub setup` | 1 | 0.1.3 |
-| `amem` | [agent-mem](https://github.com/STAIxBWLB/agent-mem) | `amem setup console --apply` | 1 | 0.1.3 |
-| `vmem` | [vault-mem](https://github.com/STAIxBWLB/vault-mem) | `vmem setup <host> --apply` | 1 | commit 4c4c1e0 (after 0.1.0, before 0.1.1) |
-| `ares` | [agent-research](https://github.com/STAIxBWLB/agent-research) | `ares setup console --apply` | 1 | commit 27e4f89 (0.1.2) |
+| `ahub` | [agent-hub](https://github.com/STAIxBWLB/agent-hub) | `ahub setup` | 1 | 0.4.4 |
+| `amem` | [agent-mem](https://github.com/STAIxBWLB/agent-mem) | `amem setup console --apply` (npm) | 1 | 0.1.3 |
+| `vmem` | [vault-mem](https://github.com/STAIxBWLB/vault-mem) | `vmem setup <target> --apply` (npm, targets outside Suite) | 1 | commit 84bcac0 (after 0.2.0, before 0.3.0) |
+| `vmem` | [vault-mem-ui](https://github.com/STAIxBWLB/vault-mem-ui) | `asuite sync --tools vmem-ui --hosts console --apply` | 1 | commit 8babe31 (after 0.2.0, before 0.3.0) |
+| `ares` | [agent-research](https://github.com/STAIxBWLB/agent-research) | `ares setup console --apply` (npm) | 1 | commit 27e4f89 (0.1.2) |
+| `atex` | [agent-tex](https://github.com/STAIxBWLB/agent-tex) | `atex setup console --apply` | 1 | 0.4.0 |
+| `asrv` | [agent-server](https://github.com/STAIxBWLB/agent-server) | Manual manifest at `$AGENTHUB_HOME/console/plugins/asrv.json` | 1 | 0.4.1 |
+| `arev` | [agent-review](https://github.com/STAIxBWLB/agent-review) | `arev setup console --apply` (npm) | 1 | 0.2.0 |
+| `adec` | [agent-decide](https://github.com/STAIxBWLB/agent-decide) | `adec setup console --apply` (npm) | 1 | 0.2.0 |
+| `askill` | [agent-skills](https://github.com/STAIxBWLB/agent-skills) | `askill setup console --apply` | 1 | 0.2.0 |
+| `achan` | [agent-channels](https://github.com/STAIxBWLB/agent-channels) | Manual manifest at `$AGENTHUB_HOME/console/plugins/achan.json` | 1 | Not documented |
+| `ajob` | [agent-jobs](https://github.com/STAIxBWLB/agent-jobs) | `asuite sync --tools ajob --apply` (ajob releases after 0.4.0 that declare a panel) | 1 | Not documented |
 <!-- /facts:producers -->
 
 ## Install

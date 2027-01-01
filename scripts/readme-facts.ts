@@ -12,14 +12,22 @@ const pkg = JSON.parse(readFileSync(join(root, "package.json"), "utf8")) as {
 };
 
 /**
- * The family's plugin producers, read from each repository's origin/main on 2026-11-07. Nothing in this repository
- * can see their pins, so update this table (and restamp README.md) when a producer changes its pin or registration.
+ * Plugin producers checked against each repository's origin/main on 2027-01-01.
+ * Update the rows here when a registration or pin changes. Restamp README.md at release.
  */
 const PRODUCERS = [
-  { tool: "ahub", repo: "agent-hub", register: "ahub setup", api: 1, pin: "0.1.3" },
-  { tool: "amem", repo: "agent-mem", register: "amem setup console --apply", api: 1, pin: "0.1.3" },
-  { tool: "vmem", repo: "vault-mem", register: "vmem setup <host> --apply", api: 1, pin: "commit 4c4c1e0 (after 0.1.0, before 0.1.1)" },
-  { tool: "ares", repo: "agent-research", register: "ares setup console --apply", api: 1, pin: "commit 27e4f89 (0.1.2)" },
+  { tool: "ahub", repo: "agent-hub", register: "`ahub setup`", api: 1, pin: "0.4.4" },
+  { tool: "amem", repo: "agent-mem", register: "`amem setup console --apply` (npm)", api: 1, pin: "0.1.3" },
+  { tool: "vmem", repo: "vault-mem", register: "`vmem setup <target> --apply` (npm, targets outside Suite)", api: 1, pin: "commit 84bcac0 (after 0.2.0, before 0.3.0)" },
+  { tool: "vmem", repo: "vault-mem-ui", register: "`asuite sync --tools vmem-ui --hosts console --apply`", api: 1, pin: "commit 8babe31 (after 0.2.0, before 0.3.0)" },
+  { tool: "ares", repo: "agent-research", register: "`ares setup console --apply` (npm)", api: 1, pin: "commit 27e4f89 (0.1.2)" },
+  { tool: "atex", repo: "agent-tex", register: "`atex setup console --apply`", api: 1, pin: "0.4.0" },
+  { tool: "asrv", repo: "agent-server", register: "Manual manifest at `$AGENTHUB_HOME/console/plugins/asrv.json`", api: 1, pin: "0.4.1" },
+  { tool: "arev", repo: "agent-review", register: "`arev setup console --apply` (npm)", api: 1, pin: "0.2.0" },
+  { tool: "adec", repo: "agent-decide", register: "`adec setup console --apply` (npm)", api: 1, pin: "0.2.0" },
+  { tool: "askill", repo: "agent-skills", register: "`askill setup console --apply`", api: 1, pin: "0.2.0" },
+  { tool: "achan", repo: "agent-channels", register: "Manual manifest at `$AGENTHUB_HOME/console/plugins/achan.json`", api: 1, pin: "Not documented" },
+  { tool: "ajob", repo: "agent-jobs", register: "`asuite sync --tools ajob --apply` (ajob releases after 0.4.0 that declare a panel)", api: 1, pin: "Not documented" },
 ];
 
 
@@ -34,7 +42,7 @@ const blocks: Record<string, string> = {
   producers: [
     "| Tool | Repository | Registers with | Contract api | Pins agent-console |",
     "| --- | --- | --- | --- | --- |",
-    ...PRODUCERS.map((p) => `| \`${p.tool}\` | [${p.repo}](https://github.com/STAIxBWLB/${p.repo}) | \`${p.register}\` | ${p.api} | ${p.pin} |`),
+    ...PRODUCERS.map((p) => `| \`${p.tool}\` | [${p.repo}](https://github.com/STAIxBWLB/${p.repo}) | ${p.register} | ${p.api} | ${p.pin} |`),
   ].join("\n"),
   commands: ["```text", commandLines().join("\n"), "```"].join("\n"),
 };
