@@ -1,25 +1,52 @@
 import { expect, test } from "bun:test";
 import { EventEmitter } from "node:events";
+import { readFileSync } from "node:fs";
 import { stripVTControlCharacters } from "node:util";
-import { createFleet } from "../shell/fleet.js";
+import { runInNewContext } from "node:vm";
+import { createFleet, type Fleet } from "../shell/fleet.js";
 import { runTui } from "../src/tui.ts";
 
 const ready = { tool: "ahub", status: "ready" };
 
-test("static Fleet keeps the node's recovery guidance without appending a plugin hint", async () => {
-  const offline = "Node is unreachable; start acon serve and check the node URL and network.";
-  const unauthorized = "Authentication refused; enter this node's bearer token or sign in to its Access application, then reconnect.";
-  const slow = "/tools took over 8 s; the node is reachable but busy. Its tools retry on their next poll.";
-  const fleet = createFleet(() => [
-    { tool: "b:ahub", rawTool: "ahub", status: "offline", reason: offline },
-    { tool: "c:ahub", rawTool: "ahub", status: "unauthorized", reason: unauthorized },
-    { tool: "d:ahub", rawTool: "ahub", status: "unavailable", reason: slow },
-  ], async () => { throw new Error("Unexpected snapshot request"); });
-  expect((await fleet.refresh()).errors).toEqual([
-    "b:ahub: Hub is offline: " + offline,
-    "c:ahub: Hub is unauthorized: " + unauthorized,
-    "d:ahub: Hub is unavailable: " + slow,
-  ]);
+test("static Fleet keeps transport guidance for unavailable tools and rejected snapshots", async () => {
+  const source = (file: string) => readFileSync(new URL("../shell/" + file, import.meta.url), "utf8");
+  const shell = source("shell.js");
+  const setup = shell.slice(shell.indexOf("function fleetSources()"), shell.indexOf("const queuesView ="));
+  const transport = source("static.js").replace(/^import .*;$/gm, "").replace(/^export /gm, "");
+  const metadata = source("snapshot-headers.js").replace(/^export /gm, "");
+  const nodes = ["offline", "denied", "slow", "expired", "refused"].map(id => ({ id, url: "https://" + id + ".example" }));
+  const { fleet, details } = await runInNewContext(`(async () => {
+    ${metadata}
+    ${transport}
+    const staticTransport = createStaticTransport({ api: 1, nodes });
+    const state = (await staticTransport.tools()).data;
+    const post = (path, body, headers) => staticTransport.post(path, body, new Map(), headers);
+    ${setup}
+    return { fleet: fleetView.fleet, details: staticTransport.nodes };
+  })()`, {
+    URL, nodes, createFleet, createFleetView: (_el: unknown, options: unknown) => options,
+    $: () => null, h: null, icon: null, readOnly: () => false,
+    AbortSignal: { timeout: () => ({ aborted: false }) },
+    fetch: async (input: string, init: { signal: { aborted: boolean } }) => {
+      const { hostname, pathname } = new URL(input);
+      if (hostname === "offline.example") throw new TypeError("offline");
+      if (pathname === "/session") return Response.json({ resourceToken: "a".repeat(64), expiresIn: 3600000 });
+      if (pathname === "/tools" && hostname === "slow.example") {
+        init.signal.aborted = true;
+        throw new DOMException("timeout", "TimeoutError");
+      }
+      if (pathname === "/tools" && hostname !== "denied.example") return Response.json({ tools: [ready] });
+      return Response.json({ error: "Authentication required" }, { status: hostname === "refused.example" ? 403 : 401 });
+    },
+  }) as { fleet: Fleet; details: { id: string; status: string; detail: string }[] };
+  const { errors } = await fleet.refresh();
+  expect(details.map(n => n.status)).toEqual(["offline", "unauthorized", "slow", "unauthorized", "unauthorized"]);
+  expect(errors).toHaveLength(details.length);
+  for (const node of details) {
+    const snapshot = node.id === "expired" || node.id === "refused";
+    const prefix = snapshot ? "" : "Hub is " + (node.status === "slow" ? "unavailable" : node.status) + ": ";
+    expect(errors).toContain(node.id + ":ahub: " + prefix + node.detail);
+  }
 });
 
 test("Fleet keeps one plugin hint for scan and source errors without a next step", async () => {
@@ -44,6 +71,8 @@ test("compact Fleet detail keeps distinct peer IDs and leaves room for nonzero c
   const peers = {
     "codex-impl-1": { state: "idle" },
     "codex-impl-2": { state: "busy", queued: 12, needsReview: 34 },
+    worker1: { state: "busy", queued: 123, needsReview: 34 },
+    worker2: { state: "busy", queued: 123, needsReview: 34 },
     ["한".repeat(20)]: { state: "busy", queued: 12, needsReview: 34 },
   };
   const project = { id: "p1", instanceId: "one", state: "running", peers };
@@ -61,6 +90,12 @@ test("compact Fleet detail keeps distinct peer IDs and leaves room for nonzero c
     expect(text).toMatch(/codex-impl-2 +busy q:12 !:34/);
     expect(text).toMatch(/한+~ +busy q:12 !:34/);
     expect(text.split("\r\n").every(s => Bun.stringWidth(s) < 45)).toBe(true);
+
+    output.columns = 20;
+    output.emit("resize");
+    expect(text).toMatch(/worker1 +busy/);
+    expect(text).toMatch(/worker2 +busy/);
+    expect(text.split("\r\n").every(s => Bun.stringWidth(s) < 20)).toBe(true);
   } finally {
     input.emit("end");
     await done;
