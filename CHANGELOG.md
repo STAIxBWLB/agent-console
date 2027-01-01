@@ -10,7 +10,7 @@
 
 ### Fixed
 
-- Usage checks every public quota window and credit entry for warnings, including those beyond the first 200 rows. Each table reports how many rows it omits (#194).
+- Usage checks every public quota window and credit entry for warnings, including those beyond the first 200 rows. The Account pace and Credits tables each report how many rows they omit (#194).
 
 ## [0.4.4] - 2026-12-25
 
