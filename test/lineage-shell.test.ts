@@ -4,10 +4,10 @@ import { join } from "node:path";
 import { runInNewContext } from "node:vm";
 
 const source = readFileSync(join(import.meta.dir, "..", "shell", "shell.js"), "utf8");
-function pollHarness(post: (path: string, input: Record<string, unknown>, headers?: Record<string, string>) => Promise<unknown>, revision = false) {
+function pollHarness(post: (path: string, input: Record<string, unknown>, headers?: Record<string, string>) => Promise<unknown>, revision = false, params: Record<string, string> = { rootId: "old" }) {
   const delivered: Record<string, unknown>[] = [];
-  const p = { instance: { show: () => {} }, busy: false, next: 0, gen: 1, cursor: 7, banner: { hidden: false }, lastSig: "", lastData: null as Record<string, unknown> | null, view: JSON.stringify(["lineage", { rootId: "old" }]), mount: { hidden: true }, loading: Promise.resolve(), snapListeners: [(value: Record<string, unknown>) => { delivered.push(value); }] };
-  const state = { route: { area: "tool", tool: "a:ares", panel: "lineage", params: { rootId: "old" } }, panels: new Map([["a:ares", p]]) };
+  const p = { instance: { show: () => {} }, busy: false, next: 0, gen: 1, cursor: 7, banner: { hidden: false }, lastSig: "", lastData: null as Record<string, unknown> | null, version: "", view: JSON.stringify(["lineage", params]), mount: { hidden: true }, loading: Promise.resolve(), snapListeners: [(value: Record<string, unknown>) => { delivered.push(value); }] };
+  const state = { route: { area: "tool", tool: "a:ares", panel: "lineage", params }, panels: new Map([["a:ares", p]]) };
   const body = source.slice(source.indexOf("async function showTool("), source.indexOf("// ---------- actions and confirm"));
   const poll = runInNewContext(`${source.slice(source.indexOf("function adaptivePollMs("), source.indexOf("const inboxApplied"))}\n${body}\n({poll: pollPanel, show: showTool})`, { state, post, document: { visibilityState: "visible" }, toolById: (id: string) => ({ tool: id, pollMs: 2000, capabilities: { revision } }), safe: (_tool: string, _where: string, fn: () => void) => fn(), Date, JSON }) as { poll: () => Promise<void>; show: (r: unknown) => Promise<void> };
   return { p, state, delivered, poll: poll.poll, show: poll.show };
@@ -109,6 +109,83 @@ describe("bounded lineage shell snapshot delivery", () => {
     expect(h.p.cursor).toBe(9);
     expect(requests).toEqual([{ rootId: "old", after: 7, panel: "lineage" }, { rootId: "new", after: 0, panel: "lineage" }]);
   });
+});
+
+// Preload both modules. Let the real router and showTool own the active route,
+// generation and cursor, including when a poll is already busy.
+function routeHarness(h: ReturnType<typeof pollHarness>) {
+  const location = { hash: "" };
+  const noop = () => {};
+  const routes = source.slice(source.indexOf("function parseRoute("), source.indexOf("// ---------- rail, crumbs"));
+  const route = runInNewContext(`${routes}\nroute`, {
+    state: h.state, location, NODE: "local", URLSearchParams, showTool: h.show,
+    toolById: (tool: string) => ({ tool }), panelsOf: () => [{ id: "lineage" }],
+    staticTransport: null, pip: true, safe: (_tool: string, _where: string, fn: () => void) => fn(),
+    $: () => ({ classList: { toggle: noop }, focus: noop }),
+    updateReadOnly: noop, renderRail: noop, renderCrumbs: noop, renderTabs: noop,
+  }) as () => void;
+  return async (tool: string, project: string) => {
+    location.hash = `#/local/${tool}/lineage?projectId=${project}`;
+    route();
+    await Bun.sleep(0); // showTool awaits the mounted module and starts a poll.
+  };
+}
+
+for (const change of ["project change", "tool switch", "return to a different project"]) {
+  test(`showTool discards a pending success after a ${change}`, async () => {
+    const old = Promise.withResolvers<unknown>();
+    const requests: Record<string, unknown>[] = [];
+    const h = pollHarness(async (_path, input) => {
+      requests.push(input);
+      if (input.projectId === "old") return old.promise;
+      return { status: 200, data: { cursor: 9, projectId: input.projectId } };
+    }, false, { projectId: "old" });
+    const other: Record<string, unknown>[] = [];
+    h.state.panels.set("b:ahub", { ...h.p, mount: { hidden: true }, banner: { hidden: true }, snapListeners: [(data) => other.push(data)] });
+    const go = routeHarness(h);
+    const pending = h.poll();
+    if (change !== "project change") await go("b:ahub", "other");
+    if (change !== "tool switch") await go("a:ares", "new");
+    old.resolve({ status: 200, data: { cursor: 999, projectId: "old", success: true } });
+    await pending;
+    await Bun.sleep(0);
+    expect(other.map((d) => d.projectId)).toEqual(change === "project change" ? [] : ["other"]);
+    if (change === "tool switch") {
+      expect(h.delivered).toEqual([]);
+      expect(h.p.cursor).toBe(7);
+      expect(h.p.lastData).toBeNull();
+    } else {
+      expect(h.delivered).toEqual([{ cursor: 9, projectId: "new" }]);
+      expect(h.p.cursor).toBe(9);
+      expect(requests.at(-1)).toEqual({ panel: "lineage", projectId: "new", after: 0 });
+    }
+  });
+}
+
+test("a failed fetch shows offline status and keeps the last panel without a new banner", async () => {
+  const full = { cursor: 8, projectId: "active" };
+  const live = {
+    dataset: {}, text: "",
+    replaceChildren(...children: string[]) { this.text = children.join(""); },
+  };
+  const network = source.slice(source.indexOf("async function post("), source.indexOf("function clientError("));
+  const liveness = source.slice(source.indexOf("function renderLive("), source.indexOf("// ---------- inbox ----------"));
+  let fail!: () => Promise<unknown>;
+  const h = pollHarness(async () => h.delivered.length ? fail() : { status: 200, data: full, headers: { "x-acon-version": "v1" } });
+  fail = runInNewContext(`${network}\n${liveness}\n() => post("/p/a:ares/snapshot")`, {
+    state: h.state, staticTransport: null, pluginPath: (path: string) => path,
+    fetch: async () => { throw new Error("disconnected"); }, $: () => live,
+    h: (_tag: string, props: { text?: string }) => props.text ?? "",
+  });
+  await h.poll();
+  expect(h.p.version).toBe("v1");
+  h.p.next = 0;
+  await h.poll();
+  expect(live.text).toBe("Offline · retrying");
+  expect(h.p.banner.hidden).toBe(true);
+  expect(h.p.version).toBe("");
+  expect(h.p.lastData).toEqual(full);
+  expect(h.delivered).toEqual([full]);
 });
 
 test("revision polling skips unchanged snapshots and refreshes changes and safety deadlines", async () => {
