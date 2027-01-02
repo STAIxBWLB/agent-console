@@ -4,7 +4,6 @@
 
 ### Fixed
 
-- Selecting a phone notification opens the item it is about, instead of the top of Inbox, also after a sign-in page. For that the browser keeps the hash of the last selected notification for up to 10 minutes. The push payload is unchanged (#220).
 - The service worker closes older notifications for the same item, because iOS stacks notifications that share a tag instead of replacing them (#220).
 
 ### Changed

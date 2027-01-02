@@ -1,7 +1,6 @@
 import { expect, test } from "bun:test";
 import { readFileSync } from "node:fs";
 import { runInNewContext } from "node:vm";
-import { buildPushPayload } from "../src/push.ts";
 
 const source = readFileSync(new URL("../shell/shell.js", import.meta.url), "utf8");
 const block = source.slice(source.indexOf("const pushState ="), source.indexOf("function renderSystem(force = false)"));
@@ -48,35 +47,8 @@ test("worker shows only the fixed notification and opens the same-origin inbox",
   expect(notifications).toEqual([]);
   handlers.get("push")!(event({ title: "acon: 1 item needs you", link: "/#/local/inbox", tag: "x".repeat(32) })); await pending;
   expect(notifications).toHaveLength(1);
-  for (const tag of ["x".repeat(32), "x&id=demo:1", undefined]) {
-    handlers.get("notificationclick")!({ notification: { tag, close: () => {} }, waitUntil: (promise: Promise<void>) => { pending = promise; } }); await pending;
-  }
-  expect(opened).toEqual([`https://console.example/#/local/inbox?push=${"x".repeat(32)}`, "https://console.example/#/local/inbox", "https://console.example/#/local/inbox"]);
-});
-
-test("a tap reuses an open console window and keeps the tag built by the server", async () => {
-  const handlers = new Map<string, (event: any) => void>();
-  const calls: string[] = [];
-  const client = (url: string) => ({ url, navigate: async (target: string) => { calls.push(`navigate ${target}`); }, focus: async () => { calls.push(`focus ${url}`); } });
-  const self = { location: { origin: "https://console.example" }, addEventListener: (name: string, fn: (event: any) => void) => handlers.set(name, fn),
-    clients: { matchAll: async () => [client("https://other.example/"), client("https://console.example/#/local/system")], openWindow: async () => { calls.push("open"); } } };
-  runInNewContext(readFileSync(new URL("../shell/push-worker.js", import.meta.url), "utf8"), { self, URL });
-  const { tag } = buildPushPayload("demo", "item-1");
-  let pending: Promise<void> = Promise.resolve();
-  handlers.get("notificationclick")!({ notification: { tag, close: () => { calls.push("close"); } }, waitUntil: (promise: Promise<void>) => { pending = promise; } }); await pending;
-  expect(calls).toEqual(["close", `navigate https://console.example/#/local/inbox?push=${tag}`, "focus https://console.example/#/local/system"]);
-});
-
-test("a tap opens a new window when the open tab refuses navigation", async () => {
-  const handlers = new Map<string, (event: any) => void>();
-  const opened: string[] = [];
-  const tab = { url: "https://console.example/", navigate: async () => { throw new TypeError("not controlled by this worker"); }, focus: async () => { opened.push("focus"); } };
-  const self = { location: { origin: "https://console.example" }, addEventListener: (name: string, fn: (event: any) => void) => handlers.set(name, fn),
-    clients: { matchAll: async () => [tab], openWindow: async (url: string) => { opened.push(url); } } };
-  runInNewContext(readFileSync(new URL("../shell/push-worker.js", import.meta.url), "utf8"), { self, URL, crypto });
-  let pending: Promise<void> = Promise.resolve();
-  handlers.get("notificationclick")!({ notification: { tag: "x".repeat(32), close() {} }, waitUntil: (promise: Promise<void>) => { pending = promise; } }); await pending;
-  expect(opened).toEqual([`https://console.example/#/local/inbox?push=${"x".repeat(32)}`]);
+  handlers.get("notificationclick")!({ notification: { close: () => {} }, waitUntil: (promise: Promise<void>) => { pending = promise; } }); await pending;
+  expect(opened).toEqual(["https://console.example/#/local/inbox"]);
 });
 
 // #220: iOS keeps every notification; other platforms replace the one with the same tag.
@@ -167,25 +139,48 @@ test("two pushes for one item that overlap still leave one notification", async 
   expect(worker.shown().map((shown) => shown.tag)).toEqual([A, B]);
 });
 
-test("a tap is kept for a sign-in page, and a malformed tag is not", async () => {
+test("a new worker version replaces the old one without waiting for the console to close", () => {
   const handlers = new Map<string, (event: any) => void>();
-  const kept: any[] = [];
-  const caches = { open: async () => ({ put: async (path: string, response: Response) => { kept.push([path, await response.json()]); } }) };
-  const self = { location: { origin: "https://console.example" }, addEventListener: (name: string, fn: (event: any) => void) => handlers.set(name, fn), clients: { matchAll: async () => [], openWindow: async () => {} } };
-  runInNewContext(readFileSync(new URL("../shell/push-worker.js", import.meta.url), "utf8"), { self, URL, crypto, Response, caches });
-  for (const tag of [A, "not-a-tag"]) {
-    let pending: Promise<void> = Promise.resolve();
-    handlers.get("notificationclick")!({ notification: { tag, close() {} }, waitUntil: (promise: Promise<void>) => { pending = promise; } }); await pending;
-  }
-  expect(kept).toEqual([["/push-tap", { tag: A, at: expect.any(Number) }]]);
+  let skipped = 0;
+  runInNewContext(readFileSync(new URL("../shell/push-worker.js", import.meta.url), "utf8"), { self: { addEventListener: (name: string, fn: (event: any) => void) => handlers.set(name, fn), skipWaiting: async () => { skipped++; } } });
+  handlers.get("install")!({});
+  expect(skipped).toBe(1);
 });
 
-test("a new worker version takes over at once and controls tabs that are already open", async () => {
-  const handlers = new Map<string, (event: any) => void>();
-  const calls: string[] = [];
-  const self = { addEventListener: (name: string, fn: (event: any) => void) => handlers.set(name, fn), skipWaiting: async () => { calls.push("skip"); }, clients: { claim: async () => { calls.push("claim"); } } };
-  runInNewContext(readFileSync(new URL("../shell/push-worker.js", import.meta.url), "utf8"), { self });
-  let pending: Promise<void> = Promise.resolve();
-  handlers.get("install")!({}); handlers.get("activate")!({ waitUntil: (promise: Promise<void>) => { pending = promise; } }); await pending;
-  expect(calls).toEqual(["skip", "claim"]);
+test("an older status check cannot overwrite a new device opt-in", async () => {
+  let release!: (value: undefined) => void;
+  const delayed = new Promise<undefined>((resolve) => { release = resolve; });
+  const subscription = { endpoint: "https://fcm.googleapis.com/device", toJSON: () => ({ endpoint: "https://fcm.googleapis.com/device", keys: {} }) };
+  const registration = { pushManager: { getSubscription: async () => null, subscribe: async () => subscription } };
+  const navigator = { serviceWorker: { register: async () => registration, ready: Promise.resolve(registration), getRegistration: () => delayed } };
+  const post = async (path: string) => ({ status: 200, data: path.endsWith("key") ? { publicKey: Buffer.alloc(65, 4).toString("base64url") } : { ok: true } });
+  const state = { serve: true, route: { area: "system" } };
+  const api = runInNewContext(`${block}\n({ refreshPushState, enablePush, pushState })`, { state, navigator, isSecureContext: true, PushManager: function () {}, Notification: { requestPermission: async () => "granted" }, staticTransport: null, post, Uint8Array, atob, h: () => ({}), renderSystem: () => {} }) as { refreshPushState(): Promise<void>; enablePush(): Promise<void>; pushState: { status: string } };
+  const stale = api.refreshPushState();
+  await api.enablePush();
+  release(undefined); await stale;
+  expect(api.pushState.status).toBe("on");
+});
+
+test("a refused push service shows the server's supported-browser guidance", async () => {
+  const subscription = { endpoint: "https://unknown.example/device", toJSON: () => ({}) };
+  const registration = { pushManager: { getSubscription: async () => null, subscribe: async () => subscription } };
+  const navigator = { serviceWorker: { register: async () => registration, ready: Promise.resolve(registration) } };
+  const post = async (path: string) => path.endsWith("key") ? { status: 200, data: { publicKey: Buffer.alloc(65, 4).toString("base64url") } } : { status: 400, data: { error: "use a supported Chrome, Firefox, Safari or Edge HTTPS push endpoint" } };
+  const state = { serve: true, route: { area: "system" } };
+  const api = runInNewContext(`${block}\n({ enablePush, pushState })`, { state, navigator, isSecureContext: true, PushManager: function () {}, Notification: { requestPermission: async () => "granted" }, staticTransport: null, post, Uint8Array, atob, h: () => ({}), str: (value: unknown) => String(value ?? ""), renderSystem: () => {} }) as { enablePush(): Promise<void>; pushState: { status: string; message: string } };
+  await api.enablePush();
+  expect(api.pushState.status).toBe("off");
+  expect(api.pushState.message).toContain("Chrome, Firefox, Safari or Edge");
+});
+
+test("the manifest link sends credentials so an install works behind a sign-in proxy", () => {
+  const line = source.split("\n").find((text) => text.includes('rel: "manifest"'));
+  const run = (serve: boolean) => {
+    const links: unknown[] = [];
+    runInNewContext(line!, { state: { serve }, h: (tag: string, props: object) => ({ tag, ...props }), document: { head: { append: (link: unknown) => { links.push(link); } } } });
+    return links;
+  };
+  expect(run(true)).toEqual([{ tag: "link", rel: "manifest", crossorigin: "use-credentials", href: "/manifest.webmanifest" }]);
+  expect(run(false)).toEqual([]);
 });

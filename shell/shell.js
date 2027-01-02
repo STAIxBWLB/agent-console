@@ -1091,12 +1091,8 @@ function route() {
   renderRail();
   renderCrumbs();
   renderTabs();
-  if (prev.area === "inbox" && r.area !== "inbox") { openGroups.clear(); pushed = null; }
-  if (r.area === "inbox") {
-    renderInbox(true);
-    if (r.params.id) selectKey(r.params.id, true);
-    if (r.params.push) void followPush(r.params.push);
-  }
+  if (prev.area === "inbox" && r.area !== "inbox") openGroups.clear();
+  if (r.area === "inbox") { renderInbox(true); if (r.params.id) selectKey(r.params.id, true); }
   if (r.area === "system") { renderSystem(); if (!pushState.checked) void refreshPushState(); }
   if (r.area === "audit") showAudit();
   if (r.area === "fleet") fleetView.show();
@@ -1231,72 +1227,14 @@ const inboxApplied = new Map();
 // #60: at most one inbox snapshot in flight per tool. A tick shares a slow tool's pending request; an explicit refresh
 // waits for it, then polls once (shared by every caller waiting on the same request).
 const inboxFlight = new Map();
-function inboxOnce(t, fresh, live = false) {
+function inboxOnce(t, fresh) {
   const flight = inboxFlight.get(t.tool);
-  if (flight && !fresh) return flight.done;
-  if (flight) {
-    flight.live ||= live;
-    return flight.follow ??= flight.done.catch(() => {}).then(() => inboxOnce(t, true, flight.live));
-  }
+  if (flight) return fresh ? (flight.follow ??= flight.done.catch(() => {}).then(() => inboxOnce(t, true))) : flight.done;
   if (!fresh && Date.now() < (state.inbox.get(t.tool)?.next ?? 0)) return Promise.resolve();
   const seq = ++inboxSeq;
-  const done = inboxFetch(t, seq, live).finally(() => inboxFlight.delete(t.tool));
+  const done = inboxFetch(t, seq).finally(() => inboxFlight.delete(t.tool));
   inboxFlight.set(t.tool, { done });
   return done;
-}
-// #220: a notification carries only the hash of its tool and item id (src/push.ts); find the loaded item with that hash.
-// One object per tap, so an earlier tap's answer never settles a later one. Any choice the person makes clears it.
-let pushed = null;
-const PUSH_TAG = /^[A-Za-z0-9_-]{32}$/;
-async function pushTagOf(tool, id) {
-  const hash = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(JSON.stringify([tool, id])));
-  return btoa(String.fromCharCode(...new Uint8Array(hash))).replaceAll("+", "-").replaceAll("/", "_").slice(0, 32);
-}
-// The push poll reads providers directly, so only an answer requested after the tap counts: an older one can lack the
-// item or show its previous revision.
-async function openPushed(tap, t) {
-  await inboxOnce(t, true, true);
-  const entry = state.inbox.get(t.tool);
-  if (!entry || entry.failed) return false;
-  for (const { id } of entry.items) {
-    if (pushed !== tap) return true;
-    if (await pushTagOf(t.tool, id) !== tap.tag || pushed !== tap) continue;
-    const key = `${t.tool}:${id}`, sn = snoozes();
-    // Asking for the item by its notification ends its snooze.
-    if (sn[key]) { delete sn[key]; store("acon.snooze", sn); renderRail(); }
-    selectKey(key, true);
-    openPeek(key);
-    return true;
-  }
-  return true;
-}
-async function followPush(tag) {
-  // Out of the address at once: a reload must not jump again, and a second tap on the same item must.
-  history.replaceState(null, "", hashFor("inbox"));
-  void keptTap();
-  if (!PUSH_TAG.test(tag) || !crypto.subtle) return;
-  const tap = pushed = { tag };
-  // The notification can come from a tool registered since this page last listed them.
-  const listed = await loadTools().catch(() => false);
-  const answers = await Promise.all(readyTools().filter((t) => t.capabilities?.inbox).map((t) => openPushed(tap, t).catch(() => false)));
-  if (pushed !== tap) return;
-  pushed = null;
-  toast(listed && answers.every(Boolean) ? "The item from that notification is not in the inbox now." : "The item from that notification was not found because some tools could not refresh. Check them in System, then look in Inbox again.");
-}
-// The worker keeps the last tap for a sign-in page, which drops the address fragment. Reading it removes it.
-const TAP_MS = 10 * 60 * 1000;
-async function keptTap() {
-  try {
-    const cache = await caches.open("acon-push"), kept = await cache.match("/push-tap");
-    await cache.delete("/push-tap");
-    const { tag, at } = await kept.json();
-    return Math.abs(Date.now() - at) < TAP_MS ? tag : null;
-  } catch { return null; }
-}
-async function resumePush() {
-  if (pushed) return;
-  const tag = await keptTap();
-  if (tag && !pushed && defaultSelection && state.route.area === "inbox") await followPush(tag);
 }
 function renderInboxSources() {
   renderRail(); renderMini();
@@ -1314,10 +1252,10 @@ async function pollInbox(fresh = true) {
   if (state.route.area === "inbox") renderInbox();
   if (state.peekKey?.startsWith("item:")) renderPeek();
 }
-async function inboxFetch(t, seq, live) {
+async function inboxFetch(t, seq) {
   const previous = state.inbox.get(t.tool);
   const startedAt = Date.now();
-  const r = await post(`/p/${t.tool}/snapshot`, { after: 0, panel: "inbox" }, { ...(previous?.version ? { "X-Acon-Known": previous.version } : {}), ...(live ? { "X-Acon-Fresh": "1" } : {}) });
+  const r = await post(`/p/${t.tool}/snapshot`, { after: 0, panel: "inbox" }, previous?.version ? { "X-Acon-Known": previous.version } : {});
   // An older response that arrives late never overwrites a newer one.
   if ((inboxApplied.get(t.tool) ?? 0) > seq) return;
   inboxApplied.set(t.tool, seq);
@@ -1342,9 +1280,8 @@ function sortedItems() {
 }
 // A long group shows its first rows until the person asks for the rest, or an item further down is in use.
 const openGroups = new Set();
-// True while the selection is only the default first row: it follows the list and never opens a group.
+// True until the person picks a row: a default selection never opens a group.
 let defaultSelection = true;
-function claimSelection() { defaultSelection = false; pushed = null; }
 function shownRows(g, group) {
   if (group.slice(INBOX_ROWS).some((i) => i.key === state.selectedKey || i.key === reasonBox?.key)) openGroups.add(g);
   return openGroups.has(g) ? group : group.slice(0, INBOX_ROWS);
@@ -1371,7 +1308,8 @@ function renderInbox(force = false) {
   const focusIndex = focusRow ? [...focusRow.querySelectorAll("button")].indexOf(document.activeElement) : -1;
   const reasonFocused = Boolean(reasonBox) && reasonBox.el.contains(document.activeElement);
   if (!items.some((i) => i.key === state.selectedKey)) defaultSelection = true;
-  if (defaultSelection) state.selectedKey = items[0]?.key ?? null;
+  // It keeps its row, so a key never acts on an item that just arrived, until rows from a slower tool push it past the limit.
+  if (defaultSelection && !GROUPS.some(([g]) => items.filter((i) => i.group === g).slice(0, INBOX_ROWS).some((i) => i.key === state.selectedKey))) state.selectedKey = items[0]?.key ?? null;
   const [lead, sub] = leadText(items);
   const sources = readyTools().filter((t) => t.capabilities?.inbox);
   const kids = [h("h1", { class: "lead", id: "inbox-lead", text: lead }), h("p", { class: "sub", text: sub })];
@@ -1431,8 +1369,7 @@ function rowFor(item) {
     h("button", {
       type: "button", class: "row-main", "aria-current": selected ? "true" : undefined,
       "aria-keyshortcuts": "Space Enter 1 2 H", onclick: () => { selectKey(item.key); openPeek(item.key); },
-      // Keys act on the focused row, so focus and selection never disagree. A redraw restores focus too, so focus alone
-      // does not end the wait for a notified item.
+      // Keys act on the focused row, so focus and selection never disagree.
       onfocus: () => { defaultSelection = false; if (state.selectedKey !== item.key) selectKey(item.key, false); },
     }, whose(item), h("span", { class: "row-text" }, h("span", { class: "row-title", text: item.title }), h("span", { class: "row-sub", text: subline(item) })), item.chip ? h("span", { class: `chip ${toneClass(item.chip.tone)}`, text: str(item.chip.text) }) : null),
     h("div", { class: "row-verbs" }, verbButtons(item, 2)));
@@ -1440,7 +1377,7 @@ function rowFor(item) {
 const toneClass = (tone) => (["ok", "warn", "err"].includes(tone) ? tone : "");
 function selectKey(key, focus = true) {
   state.selectedKey = key;
-  claimSelection();
+  defaultSelection = false;
   // A row past the group limit is not drawn until its item is selected.
   if (state.route.area === "inbox" && !$("view-inbox").querySelector(`.row[data-key="${CSS.escape(key)}"]`) && visibleItems().some((i) => i.key === key)) renderInbox(true);
   for (const row of document.querySelectorAll("#view-inbox .row")) {
@@ -1460,7 +1397,7 @@ function moveSelection(step) {
 }
 const selectedItem = () => sortedItems().find((i) => i.key === state.selectedKey);
 async function runVerb(item, verb, reason, extra = {}) {
-  claimSelection();
+  defaultSelection = false;
   if (verb.form) { openAnswer(item, verb); return; }
   if ((verb.reason === "required" || verb.reason === "optional") && reason === undefined) { askReason(item, verb); return; }
   const list = sortedItems();
@@ -1729,7 +1666,6 @@ function snooze(item) {
   toast(`Snoozed for 1 h: ${item.title}`, { undo: () => { const s = snoozes(); delete s[item.key]; store("acon.snooze", s); renderInbox(true); renderRail(); } });
 }
 function openItem(item) {
-  claimSelection();
   closeSheet();
   navigate(item.tool, item.link.panel, item.link.params);
 }
@@ -1758,7 +1694,7 @@ function closeSheet() {
   sheetReturn = null;
 }
 function openPeek(key) {
-  claimSelection();
+  defaultSelection = false;
   state.peekKey = `item:${key}`;
   renderPeek();
 }
@@ -2882,7 +2818,6 @@ async function boot() {
   if (!(await loadTools())) { if (!state.ended) endSession("The console could not start."); return; }
   state.nextTools = Date.now() + TOOLS_MS;
   route();
-  if (state.serve) void resumePush();
   state.nextInbox = Date.now() + 1000;
   setInterval(tick, 1000);
   try { await pollInbox(); } catch (error) { clientError("acon", "inbox", error); }
