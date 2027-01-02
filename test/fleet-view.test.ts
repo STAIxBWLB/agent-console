@@ -6,7 +6,7 @@ import { createFleet, textLimit, type Source } from "../shell/fleet.js";
 const shell = readFileSync(new URL("../shell/shell.js", import.meta.url), "utf8");
 
 test("a Fleet plugin keeps its route and the built-in area remains reachable", () => {
-  const parser = shell.slice(shell.indexOf("function parseRoute()"), shell.indexOf("function route()"));
+  const parser = shell.slice(shell.indexOf("function parseRoute()"), shell.indexOf("function route("));
   const tool = { tool: "fleet", panels: [{ id: "own" }] };
   const route = (hash: string, plugin: boolean) => runInNewContext(parser + "\nparseRoute()", {
     NODE: "local", location: { hash }, URLSearchParams, panelsOf: () => tool.panels,
