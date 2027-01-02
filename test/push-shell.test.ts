@@ -86,6 +86,7 @@ function workerHarness(replacesByTag: boolean) {
   const closed: string[] = [];
   const self = { location: { origin: "https://console.example" }, addEventListener: (name: string, fn: (event: any) => void) => handlers.set(name, fn), registration: {
     showNotification: async (_title: string, options: any) => {
+      await new Promise((resolve) => setTimeout(resolve, 1));
       if (replacesByTag) list = list.filter((shown) => shown.tag !== options.tag);
       const shown = { ...options, close: () => { closed.push(options.tag); list = list.filter((other) => other !== shown); } };
       list.push(shown);
@@ -158,4 +159,33 @@ test("the manifest link sends credentials so an install works behind a sign-in p
   };
   expect(run(true)).toEqual([{ tag: "link", rel: "manifest", crossorigin: "use-credentials", href: "/manifest.webmanifest" }]);
   expect(run(false)).toEqual([]);
+});
+
+test("two pushes for one item that overlap still leave one notification", async () => {
+  const worker = workerHarness(false);
+  await Promise.all([worker.push(A), worker.push(A), worker.push(B)]);
+  expect(worker.shown().map((shown) => shown.tag)).toEqual([A, B]);
+});
+
+test("a tap is kept for a sign-in page, and a malformed tag is not", async () => {
+  const handlers = new Map<string, (event: any) => void>();
+  const kept: any[] = [];
+  const caches = { open: async () => ({ put: async (path: string, response: Response) => { kept.push([path, await response.json()]); } }) };
+  const self = { location: { origin: "https://console.example" }, addEventListener: (name: string, fn: (event: any) => void) => handlers.set(name, fn), clients: { matchAll: async () => [], openWindow: async () => {} } };
+  runInNewContext(readFileSync(new URL("../shell/push-worker.js", import.meta.url), "utf8"), { self, URL, crypto, Response, caches });
+  for (const tag of [A, "not-a-tag"]) {
+    let pending: Promise<void> = Promise.resolve();
+    handlers.get("notificationclick")!({ notification: { tag, close() {} }, waitUntil: (promise: Promise<void>) => { pending = promise; } }); await pending;
+  }
+  expect(kept).toEqual([["/push-tap", { tag: A, at: expect.any(Number) }]]);
+});
+
+test("a new worker version takes over at once and controls tabs that are already open", async () => {
+  const handlers = new Map<string, (event: any) => void>();
+  const calls: string[] = [];
+  const self = { addEventListener: (name: string, fn: (event: any) => void) => handlers.set(name, fn), skipWaiting: async () => { calls.push("skip"); }, clients: { claim: async () => { calls.push("claim"); } } };
+  runInNewContext(readFileSync(new URL("../shell/push-worker.js", import.meta.url), "utf8"), { self });
+  let pending: Promise<void> = Promise.resolve();
+  handlers.get("install")!({}); handlers.get("activate")!({ waitUntil: (promise: Promise<void>) => { pending = promise; } }); await pending;
+  expect(calls).toEqual(["skip", "claim"]);
 });

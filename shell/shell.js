@@ -1091,11 +1091,11 @@ function route() {
   renderRail();
   renderCrumbs();
   renderTabs();
-  if (prev.area === "inbox" && r.area !== "inbox") openGroups.clear();
+  if (prev.area === "inbox" && r.area !== "inbox") { openGroups.clear(); pushed = null; }
   if (r.area === "inbox") {
     renderInbox(true);
     if (r.params.id) selectKey(r.params.id, true);
-    if (r.params.push) followPush(r.params.push);
+    if (r.params.push) void followPush(r.params.push);
   }
   if (r.area === "system") { renderSystem(); if (!pushState.checked) void refreshPushState(); }
   if (r.area === "audit") showAudit();
@@ -1231,52 +1231,77 @@ const inboxApplied = new Map();
 // #60: at most one inbox snapshot in flight per tool. A tick shares a slow tool's pending request; an explicit refresh
 // waits for it, then polls once (shared by every caller waiting on the same request).
 const inboxFlight = new Map();
-function inboxOnce(t, fresh) {
+function inboxOnce(t, fresh, live = false) {
   const flight = inboxFlight.get(t.tool);
-  if (flight) return fresh ? (flight.follow ??= flight.done.catch(() => {}).then(() => inboxOnce(t, true))) : flight.done;
+  if (flight && !fresh) return flight.done;
+  if (flight) {
+    flight.live ||= live;
+    return flight.follow ??= flight.done.catch(() => {}).then(() => inboxOnce(t, true, flight.live));
+  }
   if (!fresh && Date.now() < (state.inbox.get(t.tool)?.next ?? 0)) return Promise.resolve();
   const seq = ++inboxSeq;
-  const done = inboxFetch(t, seq).finally(() => inboxFlight.delete(t.tool));
+  const done = inboxFetch(t, seq, live).finally(() => inboxFlight.delete(t.tool));
   inboxFlight.set(t.tool, { done });
   return done;
 }
 // #220: a notification carries only the hash of its tool and item id (src/push.ts); find the loaded item with that hash.
 // One object per tap, so an earlier tap's answer never settles a later one. Any choice the person makes clears it.
 let pushed = null;
+const PUSH_TAG = /^[A-Za-z0-9_-]{32}$/;
 async function pushTagOf(tool, id) {
   const hash = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(JSON.stringify([tool, id])));
   return btoa(String.fromCharCode(...new Uint8Array(hash))).replaceAll("+", "-").replaceAll("/", "_").slice(0, 32);
 }
-async function openPushed(tap, last = false) {
-  for (const [tool, entry] of [...state.inbox]) for (const { id } of entry.items) {
-    if (pushed !== tap) return;
-    if (await pushTagOf(tool, id) !== tap.tag) continue;
-    if (pushed !== tap || state.route.area !== "inbox") return;
-    const key = `${tool}:${id}`, sn = snoozes();
+// The push poll reads providers directly, so only an answer requested after the tap counts: an older one can lack the
+// item or show its previous revision.
+async function openPushed(tap, t) {
+  await inboxOnce(t, true, true);
+  const entry = state.inbox.get(t.tool);
+  if (!entry || entry.failed) return false;
+  for (const { id } of entry.items) {
+    if (pushed !== tap) return true;
+    if (await pushTagOf(t.tool, id) !== tap.tag || pushed !== tap) continue;
+    const key = `${t.tool}:${id}`, sn = snoozes();
     // Asking for the item by its notification ends its snooze.
     if (sn[key]) { delete sn[key]; store("acon.snooze", sn); renderRail(); }
     selectKey(key, true);
     openPeek(key);
-    return;
+    return true;
   }
-  if (!last || pushed !== tap) return;
-  pushed = null;
-  if (state.route.area === "inbox") toast([...state.inbox.values()].some((e) => e.failed) ? "The item from that notification was not found because some tools could not refresh. Check them in System, then look in Inbox again." : "The item from that notification is not in the inbox now.");
+  return true;
 }
-function followPush(tag) {
+async function followPush(tag) {
   // Out of the address at once: a reload must not jump again, and a second tap on the same item must.
   history.replaceState(null, "", hashFor("inbox"));
-  if (!/^[A-Za-z0-9_-]{32}$/.test(tag) || !crypto.subtle) return;
+  void keptTap();
+  if (!PUSH_TAG.test(tag) || !crypto.subtle) return;
   const tap = pushed = { tag };
-  void openPushed(tap);
-  // Only an answer requested after the tap, from every tool, can say that the item is gone.
-  pollInbox().then(() => openPushed(tap, true)).catch((error) => clientError("acon", "inbox", error));
+  // The notification can come from a tool registered since this page last listed them.
+  const listed = await loadTools().catch(() => false);
+  const answers = await Promise.all(readyTools().filter((t) => t.capabilities?.inbox).map((t) => openPushed(tap, t).catch(() => false)));
+  if (pushed !== tap) return;
+  pushed = null;
+  toast(listed && answers.every(Boolean) ? "The item from that notification is not in the inbox now." : "The item from that notification was not found because some tools could not refresh. Check them in System, then look in Inbox again.");
+}
+// The worker keeps the last tap for a sign-in page, which drops the address fragment. Reading it removes it.
+const TAP_MS = 10 * 60 * 1000;
+async function keptTap() {
+  try {
+    const cache = await caches.open("acon-push"), kept = await cache.match("/push-tap");
+    await cache.delete("/push-tap");
+    const { tag, at } = await kept.json();
+    return Math.abs(Date.now() - at) < TAP_MS ? tag : null;
+  } catch { return null; }
+}
+async function resumePush() {
+  if (pushed) return;
+  const tag = await keptTap();
+  if (tag && !pushed && defaultSelection && state.route.area === "inbox") await followPush(tag);
 }
 function renderInboxSources() {
   renderRail(); renderMini();
   if (state.route.area === "inbox") renderInbox();
   if (state.peekKey?.startsWith("item:")) renderPeek();
-  if (pushed) void openPushed(pushed);
 }
 async function pollInbox(fresh = true) {
   const tools = readyTools().filter((t) => t.capabilities?.inbox);
@@ -1289,11 +1314,10 @@ async function pollInbox(fresh = true) {
   if (state.route.area === "inbox") renderInbox();
   if (state.peekKey?.startsWith("item:")) renderPeek();
 }
-async function inboxFetch(t, seq) {
+async function inboxFetch(t, seq, live) {
   const previous = state.inbox.get(t.tool);
   const startedAt = Date.now();
-  // The push poll reads the provider directly, so a cached snapshot can be older than the notification.
-  const r = await post(`/p/${t.tool}/snapshot`, { after: 0, panel: "inbox" }, { ...(previous?.version ? { "X-Acon-Known": previous.version } : {}), ...(pushed ? { "X-Acon-Fresh": "1" } : {}) });
+  const r = await post(`/p/${t.tool}/snapshot`, { after: 0, panel: "inbox" }, { ...(previous?.version ? { "X-Acon-Known": previous.version } : {}), ...(live ? { "X-Acon-Fresh": "1" } : {}) });
   // An older response that arrives late never overwrites a newer one.
   if ((inboxApplied.get(t.tool) ?? 0) > seq) return;
   inboxApplied.set(t.tool, seq);
@@ -1705,6 +1729,7 @@ function snooze(item) {
   toast(`Snoozed for 1 h: ${item.title}`, { undo: () => { const s = snoozes(); delete s[item.key]; store("acon.snooze", s); renderInbox(true); renderRail(); } });
 }
 function openItem(item) {
+  claimSelection();
   closeSheet();
   navigate(item.tool, item.link.panel, item.link.params);
 }
@@ -2857,6 +2882,7 @@ async function boot() {
   if (!(await loadTools())) { if (!state.ended) endSession("The console could not start."); return; }
   state.nextTools = Date.now() + TOOLS_MS;
   route();
+  if (state.serve) void resumePush();
   state.nextInbox = Date.now() + 1000;
   setInterval(tick, 1000);
   try { await pollInbox(); } catch (error) { clientError("acon", "inbox", error); }

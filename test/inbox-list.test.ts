@@ -7,6 +7,8 @@ const source = readFileSync(new URL("../shell/shell.js", import.meta.url), "utf8
 const between = (from: string, to: string) => { const at = source.indexOf(from); return source.slice(at, source.indexOf(to, at)); };
 const inbox = between("// ---------- inbox ----------", "function whose(item)");
 const selection = between("function rowFor(", "const selectedItem");
+const routing = between("function route()", "\n}\n") + "\n}\n";
+const opening = between("function openItem(", "\n}\n") + "\n}\n";
 const groups = between("const GROUPS =", "const NEEDS_ME");
 const peek = between("function openPeek(", "let peekSig").replace("renderPeek();", "setPeek(key);");
 const limit = between("const INBOX_ROWS =", "const TOOLS_MS");
@@ -16,7 +18,7 @@ const item = (id: string, group: string, minute: number, extra: object = {}) => 
 const flush = async () => { for (let i = 0; i < 20; i++) await new Promise((resolve) => setTimeout(resolve, 0)); };
 
 /** Runs the shell's own inbox code over a small element tree. Provider answers are given per test. */
-function harness(answers: Record<string, () => Promise<any[]>>, snoozed: Record<string, object> = {}) {
+function harness(answers: Record<string, () => Promise<any[]>>, snoozed: Record<string, object> = {}, late: typeof answers = {}) {
   const headers: any[] = [], peeks: string[] = [], toasts: string[] = [], focused: string[] = [], replaced: string[] = [];
   const all = (el: El): El[] => [el, ...el.kids.flatMap(all)];
   let drawn: El[] = [], active: object | null = null;
@@ -28,20 +30,25 @@ function harness(answers: Record<string, () => Promise<any[]>>, snoozed: Record<
     const found = key && rows().find((el) => el.props["data-key"] === key);
     return found ? node(found) : null;
   } };
-  const state: any = { inbox: new Map(), route: { area: "inbox" }, selectedKey: null, peekKey: null, inboxSig: "" };
-  const api = runInNewContext(`let reasonBox = null;\n${groups}\n${limit}\n${inbox}\n${selection}\n${peek}
-    ({ renderInbox, selectKey, openPeek, moveSelection, followPush, pollInbox, sortedItems, setReason: (value) => { reasonBox = value; } })`, {
+  let kept: object | null = null, next: any = { area: "inbox", params: {} };
+  const state: any = { panels: new Map(), inbox: new Map(), route: { area: "inbox" }, selectedKey: null, peekKey: null, inboxSig: "" };
+  const api: any = runInNewContext(`let reasonBox = null;\n${groups}\n${limit}\n${inbox}\n${selection}\n${peek}\n${routing}\n${opening}
+    ({ renderInbox, selectKey, openPeek, openItem, route, resumePush, moveSelection, followPush, pollInbox, sortedItems, setReason: (value) => { reasonBox = value; } })`, {
     state, crypto, TextEncoder, Uint8Array, btoa, Date, CSS: { escape: (value: string) => value }, INBOX_MS: 5000,
     adaptivePollMs: () => 5000, store: (_key: string, value?: any) => { if (value) { for (const k of Object.keys(snoozed)) delete snoozed[k]; Object.assign(snoozed, value); } return { ...snoozed }; }, str: (value: unknown) => String(value ?? ""), plural: (n: number, word: string) => `${n} ${word}${n === 1 ? "" : "s"}`,
     readyTools: () => Object.keys(answers).map((tool) => ({ tool, capabilities: { inbox: true } })), toolById: () => undefined, readOnly: () => false,
     h: (tag: string, props: any, ...kids: any[]): El => ({ tag, props: props ?? {}, kids: kids.flat().filter(Boolean) }), icon: () => null,
-    $: (id: string) => id === "view-inbox" ? view : { contains: () => false, hidden: true },
+    $: (id: string) => id === "view-inbox" ? view : { contains: () => false, hidden: true, focus() {}, classList: { toggle() {} } },
+    staticTransport: null, parseRoute: () => next, updateReadOnly() {}, pip: {}, renderCrumbs() {}, renderTabs() {}, showTool() {}, closeSheet() {},
+    navigate: (area: string) => { next = { area: "tool", tool: area, params: {} }; api.route(); },
+    loadTools: async () => { Object.assign(answers, late); return true; },
+    caches: { open: async () => ({ match: async () => { const held = kept; return held && { json: async () => held }; }, delete: async () => { kept = null; } }) },
     document: { get activeElement() { return active; }, querySelectorAll: () => rows().map(node) },
     whose: () => null, verbButtons: () => [], placeReason() {}, markAllRead() {}, validForm: () => true, renderRail() {}, renderMini() {}, renderPeek() {}, clientError() {}, subline: () => "", hashFor: () => "#/local/inbox", history: { replaceState: (_s: unknown, _t: string, url: string) => { replaced.push(url); } },
     setPeek: (key: string) => { peeks.push(key); }, toast: (text: string) => { toasts.push(text); },
     post: async (url: string, _body: unknown, sent: any) => { headers.push(sent); const items = await answers[url.split("/")[2]!]!(); return items.length && items[0] === "fail" ? { status: 502, data: {}, headers: {} } : { status: 200, data: { items }, headers: {} }; },
   });
-  return { api, state, holdFocus: (key: string) => { active = { closest: (q: string) => q === ".row" ? { dataset: { key }, querySelectorAll: () => [] } : null }; }, headers, snoozed, peeks, toasts, focused, replaced, keys: () => rows().map((el) => el.props["data-key"]),
+  return { api, state, keep: (value: object) => { kept = value; }, kept: () => kept, go: (value: object) => { next = value; api.route(); }, holdFocus: (key: string) => { active = { closest: (q: string) => q === ".row" ? { dataset: { key }, querySelectorAll: () => [] } : null }; }, headers, snoozed, peeks, toasts, focused, replaced, keys: () => rows().map((el) => el.props["data-key"]),
     badges: () => drawn.flatMap(all).filter((el) => el.props.class === "badge").map((el) => el.props.text), more: () => drawn.flatMap(all).filter((el) => String(el.props.class).includes("group-more")) };
 }
 const tag = (tool: string, id: string) => buildPushPayload(tool, id).tag;
@@ -194,4 +201,56 @@ test("a background redraw that restores focus keeps waiting for the notified ite
   expect(h.focused).toEqual(["fast:r0"]);
   release([item("late", "alert", 2)]); await flush();
   expect(h.peeks).toEqual(["slow:late"]);
+});
+
+test("a tap waits for the revision sent after it, even behind a request already in flight", async () => {
+  const replies: ((items: any[]) => void)[] = [];
+  const h = harness({ demo: () => new Promise((resolve) => { replies.push(resolve); }) });
+  const first = h.api.pollInbox(); await flush();
+  replies[0]!([item("x", "alert", 1, { title: "old" })]); await first;
+  const second = h.api.pollInbox(); await flush();
+  h.api.followPush(tag("demo", "x")); await flush();
+  replies[1]!([item("x", "alert", 1, { title: "old" })]); await second; await flush();
+  expect(h.peeks).toEqual([]);
+  expect(h.headers.map((sent) => sent["X-Acon-Fresh"])).toEqual([undefined, undefined, "1"]);
+  replies[2]!([item("x", "alert", 1, { title: "new" })]); await flush();
+  expect(h.peeks).toEqual(["demo:x"]);
+  expect(h.api.sortedItems()[0].title).toBe("new");
+});
+
+test("a tap finds an item from a tool registered after the page listed its tools", async () => {
+  const h = harness({ demo: async () => reviews.slice(0, 3) }, {}, { added: async () => [item("late", "alert", 2)] });
+  await h.api.pollInbox();
+  h.api.followPush(tag("added", "late")); await flush();
+  expect(h.peeks).toEqual(["added:late"]); expect(h.toasts).toEqual([]);
+});
+
+test("leaving Inbox or opening another item abandons the tap", async () => {
+  for (const leave of ["route", "open"]) {
+    const late = item("late", "alert", 2);
+    let release!: (items: any[]) => void, calls = 0;
+    const h = harness({ fast: async () => reviews.slice(0, 3), slow: () => calls++ ? Promise.resolve([late, item("other", "alert", 3)]) : new Promise((resolve) => { release = resolve; }) });
+    h.api.followPush(tag("slow", "late")); await flush();
+    if (leave === "route") h.go({ area: "tool", tool: "fast", params: {} }); else h.api.openItem(item("r0", "review", 1, { tool: "fast" }));
+    release([late]); await flush();
+    h.go({ area: "inbox", params: {} }); await h.api.pollInbox(); await flush();
+    expect(h.keys()).toContain("slow:other");
+    expect(h.headers.at(-1)["X-Acon-Fresh"]).toBeUndefined();
+    expect(h.peeks).toEqual([]); expect(h.toasts).toEqual([]);
+  }
+});
+
+test("a tap kept across a sign-in page opens once, and an old one is dropped", async () => {
+  const h = harness({ demo: async () => reviews });
+  h.keep({ tag: tag("demo", "r5"), at: Date.now() - 60000 });
+  await h.api.resumePush(); await flush();
+  expect(h.peeks).toEqual(["demo:r5"]); expect(h.kept()).toBeNull();
+  await h.api.resumePush(); expect(h.peeks).toHaveLength(1);
+  h.keep({ tag: tag("demo", "r6"), at: Date.now() - 11 * 60000 });
+  await h.api.resumePush(); await flush();
+  expect(h.peeks).toHaveLength(1); expect(h.kept()).toBeNull();
+  // A tap that reached Inbox by its address leaves nothing behind for the next start.
+  h.keep({ tag: tag("demo", "r7"), at: Date.now() });
+  h.go({ area: "inbox", params: { push: tag("demo", "r7") } }); await flush();
+  expect(h.peeks.at(-1)).toBe("demo:r7"); expect(h.kept()).toBeNull();
 });
