@@ -8,6 +8,7 @@ const between = (from: string, to: string) => { const at = source.indexOf(from);
 const inbox = between("// ---------- inbox ----------", "function whose(item)");
 const selection = between("function rowFor(", "const selectedItem");
 const groups = between("const GROUPS =", "const NEEDS_ME");
+const peek = between("function openPeek(", "let peekSig").replace("renderPeek();", "setPeek(key);");
 const limit = between("const INBOX_ROWS =", "const TOOLS_MS");
 
 type El = { tag: string; props: Record<string, any>; kids: El[] };
@@ -15,12 +16,12 @@ const item = (id: string, group: string, minute: number, extra: object = {}) => 
 const flush = async () => { for (let i = 0; i < 20; i++) await new Promise((resolve) => setTimeout(resolve, 0)); };
 
 /** Runs the shell's own inbox code over a small element tree. Provider answers are given per test. */
-function harness(answers: Record<string, () => Promise<any[]>>) {
-  const peeks: string[] = [], toasts: string[] = [], focused: string[] = [], replaced: string[] = [];
+function harness(answers: Record<string, () => Promise<any[]>>, snoozed: Record<string, object> = {}) {
+  const headers: any[] = [], peeks: string[] = [], toasts: string[] = [], focused: string[] = [], replaced: string[] = [];
   const all = (el: El): El[] => [el, ...el.kids.flatMap(all)];
-  let drawn: El[] = [];
+  let drawn: El[] = [], active: object | null = null;
   const node = (el: El) => ({ dataset: { key: el.props["data-key"] }, classList: { toggle() {} }, scrollIntoView() {},
-    querySelector: () => ({ toggleAttribute() {}, focus: () => { focused.push(el.props["data-key"]); } }), querySelectorAll: () => [] });
+    querySelector: () => ({ toggleAttribute() {}, focus: () => { focused.push(el.props["data-key"]); el.kids.find((kid) => kid.props.class === "row-main")?.props.onfocus(); } }), querySelectorAll: () => [] });
   const rows = () => drawn.flatMap(all).filter((el) => String(el.props.class ?? "").startsWith("row ") || el.props.class === "row");
   const view = { replaceChildren: (...kids: El[]) => { drawn = kids; }, querySelector: (q: string) => {
     const key = /data-key="([^"]+)"/.exec(q)?.[1];
@@ -28,19 +29,19 @@ function harness(answers: Record<string, () => Promise<any[]>>) {
     return found ? node(found) : null;
   } };
   const state: any = { inbox: new Map(), route: { area: "inbox" }, selectedKey: null, peekKey: null, inboxSig: "" };
-  const api = runInNewContext(`let reasonBox = null;\n${groups}\n${limit}\n${inbox}\n${selection}
-    ({ renderInbox, selectKey, moveSelection, followPush, pollInbox, sortedItems, setReason: (value) => { reasonBox = value; } })`, {
+  const api = runInNewContext(`let reasonBox = null;\n${groups}\n${limit}\n${inbox}\n${selection}\n${peek}
+    ({ renderInbox, selectKey, openPeek, moveSelection, followPush, pollInbox, sortedItems, setReason: (value) => { reasonBox = value; } })`, {
     state, crypto, TextEncoder, Uint8Array, btoa, Date, CSS: { escape: (value: string) => value }, INBOX_MS: 5000,
-    adaptivePollMs: () => 5000, store: () => ({}), str: (value: unknown) => String(value ?? ""), plural: (n: number, word: string) => `${n} ${word}${n === 1 ? "" : "s"}`,
+    adaptivePollMs: () => 5000, store: (_key: string, value?: any) => { if (value) { for (const k of Object.keys(snoozed)) delete snoozed[k]; Object.assign(snoozed, value); } return { ...snoozed }; }, str: (value: unknown) => String(value ?? ""), plural: (n: number, word: string) => `${n} ${word}${n === 1 ? "" : "s"}`,
     readyTools: () => Object.keys(answers).map((tool) => ({ tool, capabilities: { inbox: true } })), toolById: () => undefined, readOnly: () => false,
     h: (tag: string, props: any, ...kids: any[]): El => ({ tag, props: props ?? {}, kids: kids.flat().filter(Boolean) }), icon: () => null,
     $: (id: string) => id === "view-inbox" ? view : { contains: () => false, hidden: true },
-    document: { activeElement: null, querySelectorAll: () => rows().map(node) },
+    document: { get activeElement() { return active; }, querySelectorAll: () => rows().map(node) },
     whose: () => null, verbButtons: () => [], placeReason() {}, markAllRead() {}, validForm: () => true, renderRail() {}, renderMini() {}, renderPeek() {}, clientError() {}, subline: () => "", hashFor: () => "#/local/inbox", history: { replaceState: (_s: unknown, _t: string, url: string) => { replaced.push(url); } },
-    openPeek: (key: string) => { peeks.push(key); }, toast: (text: string) => { toasts.push(text); },
-    post: async (url: string) => { const items = await answers[url.split("/")[2]!]!(); return { status: 200, data: { items }, headers: {} }; },
+    setPeek: (key: string) => { peeks.push(key); }, toast: (text: string) => { toasts.push(text); },
+    post: async (url: string, _body: unknown, sent: any) => { headers.push(sent); const items = await answers[url.split("/")[2]!]!(); return items.length && items[0] === "fail" ? { status: 502, data: {}, headers: {} } : { status: 200, data: { items }, headers: {} }; },
   });
-  return { api, state, peeks, toasts, focused, replaced, keys: () => rows().map((el) => el.props["data-key"]),
+  return { api, state, holdFocus: (key: string) => { active = { closest: (q: string) => q === ".row" ? { dataset: { key }, querySelectorAll: () => [] } : null }; }, headers, snoozed, peeks, toasts, focused, replaced, keys: () => rows().map((el) => el.props["data-key"]),
     badges: () => drawn.flatMap(all).filter((el) => el.props.class === "badge").map((el) => el.props.text), more: () => drawn.flatMap(all).filter((el) => String(el.props.class).includes("group-more")) };
 }
 const tag = (tool: string, id: string) => buildPushPayload(tool, id).tag;
@@ -124,4 +125,73 @@ test("a selection made while a notified item loads is not taken over", async () 
   release([item("late", "alert", 2)]); await flush();
   expect(h.state.selectedKey).toBe("fast:r2");
   expect(h.peeks).toEqual([]); expect(h.toasts).toEqual([]);
+});
+
+test("the lookup asks for a fresh answer, and other polls keep using the cache", async () => {
+  const h = harness({ demo: async () => reviews.slice(0, 3) });
+  await h.api.pollInbox();
+  expect(h.headers.at(-1)).toEqual({});
+  h.api.followPush(tag("demo", "gone")); await flush();
+  expect(h.headers.at(-1)).toMatchObject({ "X-Acon-Fresh": "1" });
+  expect(h.toasts).toHaveLength(1);
+  await h.api.pollInbox();
+  expect(h.headers.at(-1)).toEqual({});
+});
+
+test("an earlier tap's late answer does not settle a later tap", async () => {
+  const replies: ((items: any[]) => void)[] = [];
+  const h = harness({ demo: () => new Promise((resolve) => { replies.push(resolve); }) });
+  h.api.followPush(tag("demo", "a")); await flush();
+  h.api.followPush(tag("demo", "b")); await flush();
+  replies[0]!([item("a", "alert", 1)]); await flush();
+  expect(h.peeks).toEqual([]); expect(h.toasts).toEqual([]);
+  replies[1]!([item("a", "alert", 1), item("b", "alert", 2)]); await flush();
+  expect(h.peeks).toEqual(["demo:b"]); expect(h.toasts).toEqual([]);
+});
+
+test("the default selection follows the first row and never opens a group; a chosen one stays", async () => {
+  for (const chosen of [false, true]) {
+    let release!: (items: any[]) => void;
+    const h = harness({ fast: async () => [item("newer", "review", 99)], slow: () => new Promise((resolve) => { release = resolve; }) });
+    const done = h.api.pollInbox(); await flush();
+    expect(h.state.selectedKey).toBe("fast:newer");
+    if (chosen) h.api.selectKey("fast:newer");
+    release(reviews); await done;
+    expect(h.badges()).toEqual(["51"]);
+    expect(h.state.selectedKey).toBe(chosen ? "fast:newer" : "slow:r0");
+    expect(h.keys()).toHaveLength(chosen ? 51 : 20);
+    expect(h.more()).toHaveLength(chosen ? 0 : 1);
+  }
+});
+
+test("opening the highlighted default row ends the wait for a notified item", async () => {
+  let release!: (items: any[]) => void;
+  const h = harness({ fast: async () => reviews.slice(0, 3), slow: () => new Promise((resolve) => { release = resolve; }) });
+  h.api.followPush(tag("slow", "late")); await flush();
+  h.api.openPeek(h.state.selectedKey);
+  release([item("late", "alert", 2)]); await flush();
+  expect(h.peeks).toEqual(["fast:r0"]); expect(h.toasts).toEqual([]);
+});
+
+test("a tap ends the snooze of its item, and a failed tool gives the next step", async () => {
+  const late = item("late", "alert", 2);
+  const h = harness({ demo: async () => [item("a", "alert", 1), late] }, { "demo:late": { at: late.at, until: Date.now() + 60000 }, "demo:other": { at: late.at, until: 1 } });
+  await h.api.pollInbox(); expect(h.keys()).toEqual(["demo:a"]);
+  h.api.followPush(tag("demo", "late")); await flush();
+  expect(h.peeks).toEqual(["demo:late"]); expect(h.keys()).toEqual(["demo:a", "demo:late"]);
+  expect(Object.keys(h.snoozed)).toEqual(["demo:other"]);
+  const failed = harness({ demo: async () => ["fail"] });
+  failed.api.followPush(tag("demo", "late")); await flush();
+  expect(failed.toasts[0]).toContain("Check them in System");
+});
+
+test("a background redraw that restores focus keeps waiting for the notified item", async () => {
+  let release!: (items: any[]) => void;
+  const h = harness({ fast: async () => reviews.slice(0, 3), slow: () => new Promise((resolve) => { release = resolve; }) });
+  h.api.followPush(tag("slow", "late")); await flush();
+  h.holdFocus("fast:r0");
+  h.api.renderInbox(true);
+  expect(h.focused).toEqual(["fast:r0"]);
+  release([item("late", "alert", 2)]); await flush();
+  expect(h.peeks).toEqual(["slow:late"]);
 });

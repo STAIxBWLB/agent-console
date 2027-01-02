@@ -41,7 +41,7 @@ test("worker shows only the fixed notification and opens the same-origin inbox",
   const notifications: unknown[] = [];
   const opened: string[] = [];
   const self = { location: { origin: "https://console.example" }, addEventListener: (name: string, fn: (event: any) => void) => handlers.set(name, fn), registration: { showNotification: async (...args: unknown[]) => { notifications.push(args); } }, clients: { matchAll: async () => [], openWindow: async (url: string) => { opened.push(url); } } };
-  runInNewContext(script, { self, URL });
+  runInNewContext(script, { self, URL, crypto });
   let pending: Promise<void> = Promise.resolve();
   const event = (value: unknown) => ({ data: { json: () => value }, waitUntil: (promise: Promise<void>) => { pending = promise; } });
   handlers.get("push")!(event({ title: "private title", link: "/#/local/inbox", tag: "x".repeat(32) })); await pending;
@@ -67,10 +67,22 @@ test("a tap reuses an open console window and keeps the tag built by the server"
   expect(calls).toEqual(["close", `navigate https://console.example/#/local/inbox?push=${tag}`, "focus https://console.example/#/local/system"]);
 });
 
+test("a tap opens a new window when the open tab refuses navigation", async () => {
+  const handlers = new Map<string, (event: any) => void>();
+  const opened: string[] = [];
+  const tab = { url: "https://console.example/", navigate: async () => { throw new TypeError("not controlled by this worker"); }, focus: async () => { opened.push("focus"); } };
+  const self = { location: { origin: "https://console.example" }, addEventListener: (name: string, fn: (event: any) => void) => handlers.set(name, fn),
+    clients: { matchAll: async () => [tab], openWindow: async (url: string) => { opened.push(url); } } };
+  runInNewContext(readFileSync(new URL("../shell/push-worker.js", import.meta.url), "utf8"), { self, URL, crypto });
+  let pending: Promise<void> = Promise.resolve();
+  handlers.get("notificationclick")!({ notification: { tag: "x".repeat(32), close() {} }, waitUntil: (promise: Promise<void>) => { pending = promise; } }); await pending;
+  expect(opened).toEqual([`https://console.example/#/local/inbox?push=${"x".repeat(32)}`]);
+});
+
 // #220: iOS keeps every notification; other platforms replace the one with the same tag.
 function workerHarness(replacesByTag: boolean) {
   const handlers = new Map<string, (event: any) => void>();
-  let clock = 1000, list: any[] = [], failList = false;
+  let list: any[] = [], failList = false;
   const closed: string[] = [];
   const self = { location: { origin: "https://console.example" }, addEventListener: (name: string, fn: (event: any) => void) => handlers.set(name, fn), registration: {
     showNotification: async (_title: string, options: any) => {
@@ -80,11 +92,10 @@ function workerHarness(replacesByTag: boolean) {
     },
     getNotifications: async () => { if (failList) throw new Error("unsupported"); return [...list]; },
   } };
-  runInNewContext(readFileSync(new URL("../shell/push-worker.js", import.meta.url), "utf8"), { self, URL, Date: { now: () => clock } });
+  runInNewContext(readFileSync(new URL("../shell/push-worker.js", import.meta.url), "utf8"), { self, URL, crypto });
   return {
     closed, shown: () => list, seed: (value: any) => { list.push(value); }, breakList: () => { failList = true; },
     async push(tag: string) {
-      clock += 1000;
       let pending: Promise<void> = Promise.resolve();
       handlers.get("push")!({ data: { json: () => ({ title: "acon: 1 item needs you", link: "/#/local/inbox", tag }) }, waitUntil: (promise: Promise<void>) => { pending = promise; } });
       await pending;
@@ -95,11 +106,10 @@ const A = "a".repeat(32), B = "b".repeat(32);
 
 test("a repeated push closes only older notifications of the same item where the platform stacks them", async () => {
   const worker = workerHarness(false);
-  // Shown by an earlier worker version, which recorded no time.
+  // Shown by an earlier worker version, which recorded no id.
   worker.seed({ tag: A, data: { link: "/#/local/inbox" }, close() { worker.closed.push("old"); worker.shown().splice(worker.shown().indexOf(this), 1); } });
   await worker.push(B); await worker.push(A); await worker.push(A);
   expect(worker.shown().map((shown) => shown.tag)).toEqual([B, A]);
-  expect(worker.shown()[1].data.at).toBe(4000);
   expect(worker.closed).toEqual(["old", A]);
 });
 

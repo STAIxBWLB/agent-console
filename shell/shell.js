@@ -1241,39 +1241,42 @@ function inboxOnce(t, fresh) {
   return done;
 }
 // #220: a notification carries only the hash of its tool and item id (src/push.ts); find the loaded item with that hash.
-let pushedTag = "";
-async function pushTagOf(item) {
-  const hash = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(JSON.stringify([item.tool, item.id])));
+// One object per tap, so an earlier tap's answer never settles a later one. Any choice the person makes clears it.
+let pushed = null;
+async function pushTagOf(tool, id) {
+  const hash = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(JSON.stringify([tool, id])));
   return btoa(String.fromCharCode(...new Uint8Array(hash))).replaceAll("+", "-").replaceAll("/", "_").slice(0, 32);
 }
-async function openPushed(last = false) {
-  const tag = pushedTag;
-  for (const item of tag ? visibleItems() : []) {
-    if (await pushTagOf(item) !== tag) continue;
-    // The person moved on, or another pass already opened it.
-    if (pushedTag !== tag || state.route.area !== "inbox") return;
-    selectKey(item.key, true);
-    openPeek(item.key);
+async function openPushed(tap, last = false) {
+  for (const [tool, entry] of [...state.inbox]) for (const { id } of entry.items) {
+    if (pushed !== tap) return;
+    if (await pushTagOf(tool, id) !== tap.tag) continue;
+    if (pushed !== tap || state.route.area !== "inbox") return;
+    const key = `${tool}:${id}`, sn = snoozes();
+    // Asking for the item by its notification ends its snooze.
+    if (sn[key]) { delete sn[key]; store("acon.snooze", sn); renderRail(); }
+    selectKey(key, true);
+    openPeek(key);
     return;
   }
-  if (!last || !tag || pushedTag !== tag) return;
-  pushedTag = "";
-  if (state.route.area === "inbox") toast([...state.inbox.values()].some((e) => e.failed) ? "The item from that notification was not found; some tools could not refresh." : "The item from that notification is not in the inbox now.");
+  if (!last || pushed !== tap) return;
+  pushed = null;
+  if (state.route.area === "inbox") toast([...state.inbox.values()].some((e) => e.failed) ? "The item from that notification was not found because some tools could not refresh. Check them in System, then look in Inbox again." : "The item from that notification is not in the inbox now.");
 }
 function followPush(tag) {
   // Out of the address at once: a reload must not jump again, and a second tap on the same item must.
   history.replaceState(null, "", hashFor("inbox"));
   if (!/^[A-Za-z0-9_-]{32}$/.test(tag) || !crypto.subtle) return;
-  pushedTag = tag;
-  void openPushed();
-  // Only a fresh answer from every tool can say that the item is gone.
-  pollInbox().then(() => openPushed(true)).catch((error) => clientError("acon", "inbox", error));
+  const tap = pushed = { tag };
+  void openPushed(tap);
+  // Only an answer requested after the tap, from every tool, can say that the item is gone.
+  pollInbox().then(() => openPushed(tap, true)).catch((error) => clientError("acon", "inbox", error));
 }
 function renderInboxSources() {
   renderRail(); renderMini();
   if (state.route.area === "inbox") renderInbox();
   if (state.peekKey?.startsWith("item:")) renderPeek();
-  if (pushedTag) void openPushed();
+  if (pushed) void openPushed(pushed);
 }
 async function pollInbox(fresh = true) {
   const tools = readyTools().filter((t) => t.capabilities?.inbox);
@@ -1289,7 +1292,8 @@ async function pollInbox(fresh = true) {
 async function inboxFetch(t, seq) {
   const previous = state.inbox.get(t.tool);
   const startedAt = Date.now();
-  const r = await post(`/p/${t.tool}/snapshot`, { after: 0, panel: "inbox" }, previous?.version ? { "X-Acon-Known": previous.version } : {});
+  // The push poll reads the provider directly, so a cached snapshot can be older than the notification.
+  const r = await post(`/p/${t.tool}/snapshot`, { after: 0, panel: "inbox" }, { ...(previous?.version ? { "X-Acon-Known": previous.version } : {}), ...(pushed ? { "X-Acon-Fresh": "1" } : {}) });
   // An older response that arrives late never overwrites a newer one.
   if ((inboxApplied.get(t.tool) ?? 0) > seq) return;
   inboxApplied.set(t.tool, seq);
@@ -1314,6 +1318,9 @@ function sortedItems() {
 }
 // A long group shows its first rows until the person asks for the rest, or an item further down is in use.
 const openGroups = new Set();
+// True while the selection is only the default first row: it follows the list and never opens a group.
+let defaultSelection = true;
+function claimSelection() { defaultSelection = false; pushed = null; }
 function shownRows(g, group) {
   if (group.slice(INBOX_ROWS).some((i) => i.key === state.selectedKey || i.key === reasonBox?.key)) openGroups.add(g);
   return openGroups.has(g) ? group : group.slice(0, INBOX_ROWS);
@@ -1339,7 +1346,8 @@ function renderInbox(force = false) {
   const moreFocus = document.activeElement?.closest?.(".group-more")?.dataset.group;
   const focusIndex = focusRow ? [...focusRow.querySelectorAll("button")].indexOf(document.activeElement) : -1;
   const reasonFocused = Boolean(reasonBox) && reasonBox.el.contains(document.activeElement);
-  if (!items.some((i) => i.key === state.selectedKey)) state.selectedKey = items[0]?.key ?? null;
+  if (!items.some((i) => i.key === state.selectedKey)) defaultSelection = true;
+  if (defaultSelection) state.selectedKey = items[0]?.key ?? null;
   const [lead, sub] = leadText(items);
   const sources = readyTools().filter((t) => t.capabilities?.inbox);
   const kids = [h("h1", { class: "lead", id: "inbox-lead", text: lead }), h("p", { class: "sub", text: sub })];
@@ -1399,15 +1407,16 @@ function rowFor(item) {
     h("button", {
       type: "button", class: "row-main", "aria-current": selected ? "true" : undefined,
       "aria-keyshortcuts": "Space Enter 1 2 H", onclick: () => { selectKey(item.key); openPeek(item.key); },
-      // Keys act on the focused row, so focus and selection never disagree.
-      onfocus: () => { if (state.selectedKey !== item.key) selectKey(item.key, false); },
+      // Keys act on the focused row, so focus and selection never disagree. A redraw restores focus too, so focus alone
+      // does not end the wait for a notified item.
+      onfocus: () => { defaultSelection = false; if (state.selectedKey !== item.key) selectKey(item.key, false); },
     }, whose(item), h("span", { class: "row-text" }, h("span", { class: "row-title", text: item.title }), h("span", { class: "row-sub", text: subline(item) })), item.chip ? h("span", { class: `chip ${toneClass(item.chip.tone)}`, text: str(item.chip.text) }) : null),
     h("div", { class: "row-verbs" }, verbButtons(item, 2)));
 }
 const toneClass = (tone) => (["ok", "warn", "err"].includes(tone) ? tone : "");
 function selectKey(key, focus = true) {
   state.selectedKey = key;
-  pushedTag = ""; // any selection ends the wait for a notified item
+  claimSelection();
   // A row past the group limit is not drawn until its item is selected.
   if (state.route.area === "inbox" && !$("view-inbox").querySelector(`.row[data-key="${CSS.escape(key)}"]`) && visibleItems().some((i) => i.key === key)) renderInbox(true);
   for (const row of document.querySelectorAll("#view-inbox .row")) {
@@ -1427,6 +1436,7 @@ function moveSelection(step) {
 }
 const selectedItem = () => sortedItems().find((i) => i.key === state.selectedKey);
 async function runVerb(item, verb, reason, extra = {}) {
+  claimSelection();
   if (verb.form) { openAnswer(item, verb); return; }
   if ((verb.reason === "required" || verb.reason === "optional") && reason === undefined) { askReason(item, verb); return; }
   const list = sortedItems();
@@ -1723,6 +1733,7 @@ function closeSheet() {
   sheetReturn = null;
 }
 function openPeek(key) {
+  claimSelection();
   state.peekKey = `item:${key}`;
   renderPeek();
 }

@@ -5,7 +5,7 @@
 ### Fixed
 
 - Selecting a phone notification opens the item it is about, instead of the top of Inbox. The push payload is unchanged (#220).
-- A repeated notification for one item no longer stacks beside the first on iPhone and iPad: iOS does not replace notifications that share a tag, so the service worker closes the older ones itself (#220).
+- The service worker closes older notifications for the same item, because iOS stacks notifications that share a tag instead of replacing them (#220).
 
 ### Changed
 
