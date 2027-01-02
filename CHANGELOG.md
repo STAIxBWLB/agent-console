@@ -2,6 +2,11 @@
 
 ## [Unreleased]
 
+### Fixed
+
+- A link to an Inbox item selects it when its tool answers after the others, on first load, on reload and after Back (#223). Any click, key press, scroll or focus move ends the wait, so a late item never moves the page under someone who has started to read. An answer with `ok: false` now counts as failed even when it carries `items`.
+- An action that finishes after an item link was opened no longer moves the selection away from that item (#223).
+
 ## [0.4.7] - 2027-01-02
 
 ### Fixed

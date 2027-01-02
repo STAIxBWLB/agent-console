@@ -49,7 +49,7 @@ describe("shell files fit the CSP", () => {
   });
   test("the Space area preserves an existing plugin's space route", () => {
     const js = shell("shell.js");
-    const parser = js.slice(js.indexOf("function parseRoute()"), js.indexOf("function route()"));
+    const parser = js.slice(js.indexOf("function parseRoute()"), js.indexOf("function route("));
     const tool = { tool: "space", panels: [{ id: "notes", title: "Notes" }] };
     const parse = (hash: string, present: boolean) => runInNewContext(`${parser}\nparseRoute()`, {
       NODE: "local", location: { hash }, URLSearchParams,

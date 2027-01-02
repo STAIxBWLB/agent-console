@@ -1070,7 +1070,7 @@ function parseRoute() {
   const panels = panelsOf(tool);
   return { area: "tool", tool: tool.tool, panel: panels.some((p) => p.id === m[3]) ? m[3] : panels[0].id, params };
 }
-function route() {
+function route(opened = true) {
   if (state.ended) return;
   const prev = state.route;
   state.route = parseRoute();
@@ -1093,7 +1093,11 @@ function route() {
   renderRail();
   renderCrumbs();
   renderTabs();
-  if (r.area === "inbox") { renderInbox(true); if (r.params.id) selectKey(r.params.id, true); }
+  if (opened) {
+    awaited = r.area === "inbox" && r.params.id ? { key: r.params.id, seq: inboxSeq, until: Date.now() + LINK_MS } : null;
+    if (awaited) linksOpened += 1;
+  }
+  if (r.area === "inbox") renderInbox(true);
   if (r.area === "system") { renderSystem(); if (!pushState.checked) void refreshPushState(); }
   if (r.area === "audit") showAudit();
   if (r.area === "fleet") fleetView.show();
@@ -1101,7 +1105,8 @@ function route() {
   if (r.area === "mini") renderMini(true);
   if (r.area === "space") showSpace(prev.area === "space");
   if (r.area === "tool") showTool(r);
-  if (prev.area !== r.area || prev.tool !== r.tool) $("main").focus({ preventScroll: true });
+  // A linked row that is already listed keeps the focus it just got.
+  if ((prev.area !== r.area || prev.tool !== r.tool) && !(r.area === "inbox" && r.params.id && r.params.id === state.selectedKey)) $("main").focus({ preventScroll: true });
 }
 
 // ---------- rail, crumbs, tabs, liveness ----------
@@ -1221,6 +1226,23 @@ function validItem(i) {
     && (i.seen === undefined || Boolean(i.seen && str(i.seen.action)));
 }
 let inboxSeq = 0;
+// #223: the item an Inbox address names, until a render lists it. Any input ends the wait, so a late item never moves
+// the selection or the page under someone who has started to read or act.
+const LINK_MS = 60000;
+let awaited = null;
+let linksOpened = 0;
+let restoringFocus = false;
+/** The awaited key when it is listed now, and null otherwise. Ends a wait that can no longer be met. */
+function arrivedLink(items) {
+  if (!awaited) return null;
+  const { key, seq, until } = awaited;
+  if (Date.now() > until) { awaited = null; return null; }
+  const listed = items.some((i) => i.key === key);
+  const tool = readyTools().find((t) => t.capabilities?.inbox && key.startsWith(`${t.tool}:`))?.tool;
+  const answered = (inboxApplied.get(tool) ?? 0) > seq && !state.inbox.get(tool)?.failed;
+  if (listed || !tool || answered) awaited = null;
+  return listed ? key : null;
+}
 function adaptivePollMs(pollMs, duration = 0) {
   return Math.min(60000, Math.max(2000, pollMs ?? 5000, Math.max(0, duration) * 3));
 }
@@ -1262,7 +1284,7 @@ async function inboxFetch(t, seq) {
   inboxApplied.set(t.tool, seq);
   const next = startedAt + Math.max(INBOX_MS, adaptivePollMs(t.pollMs ?? INBOX_MS, Date.now() - startedAt));
   const version = r.headers?.["x-acon-version"] ?? "";
-  if (r.status === 200 && Array.isArray(r.data.items)) {
+  if (r.status === 200 && r.data.ok !== false && Array.isArray(r.data.items)) {
     const items = r.data.items.filter(validItem);
     if (items.length !== r.data.items.length) clientError(t.tool, "inbox", new Error(`${r.data.items.length - items.length} malformed inbox items were skipped`));
     state.inbox.set(t.tool, { items, failed: false, next, version });
@@ -1292,6 +1314,9 @@ function renderInbox(force = false) {
   const view = $("view-inbox");
   const items = sortedItems();
   const failed = [...state.inbox].filter(([, e]) => e.failed).map(([t]) => toolById(t)?.title ?? t);
+  const linked = arrivedLink(items);
+  if (linked) state.selectedKey = linked;
+  else if (!items.some((i) => i.key === state.selectedKey)) state.selectedKey = items[0]?.key ?? null;
   const sig = JSON.stringify([items, failed, state.selectedKey, readyTools().length, readOnly()]);
   if (!force && sig === state.inboxSig) return;
   state.inboxSig = sig;
@@ -1299,7 +1324,6 @@ function renderInbox(force = false) {
   const focusKey = focusRow?.dataset.key;
   const focusIndex = focusRow ? [...focusRow.querySelectorAll("button")].indexOf(document.activeElement) : -1;
   const reasonFocused = Boolean(reasonBox) && reasonBox.el.contains(document.activeElement);
-  if (!items.some((i) => i.key === state.selectedKey)) state.selectedKey = items[0]?.key ?? null;
   const [lead, sub] = leadText(items);
   const sources = readyTools().filter((t) => t.capabilities?.inbox);
   const kids = [h("h1", { class: "lead", id: "inbox-lead", text: lead }), h("p", { class: "sub", text: sub })];
@@ -1318,9 +1342,12 @@ function renderInbox(force = false) {
   }
   view.replaceChildren(...kids);
   // Focus returns to the same control of the same row (title or verb), so background updates never move it.
-  const row = focusKey && !reasonFocused ? view.querySelector(`.row[data-key="${CSS.escape(focusKey)}"]`) : null;
+  const row = focusKey && !reasonFocused && !linked ? view.querySelector(`.row[data-key="${CSS.escape(focusKey)}"]`) : null;
+  restoringFocus = true;
   if (row) (row.querySelectorAll("button")[focusIndex] ?? row.querySelector(".row-main"))?.focus({ preventScroll: true });
+  restoringFocus = false;
   if (!$("sheet-body").contains(reasonBox?.el)) placeReason(reasonFocused);
+  if (linked) selectKey(linked);
 }
 function whose(item) {
   if (item.group === "alert") return h("span", { class: "whose alert", title: "Alert" }, icon("alert"));
@@ -1356,7 +1383,7 @@ function rowFor(item) {
       type: "button", class: "row-main", "aria-current": selected ? "true" : undefined,
       "aria-keyshortcuts": "Space Enter 1 2 H", onclick: () => { selectKey(item.key); openPeek(item.key); },
       // Keys act on the focused row, so focus and selection never disagree.
-      onfocus: () => { if (state.selectedKey !== item.key) selectKey(item.key, false); },
+      onfocus: () => { if (state.selectedKey !== item.key) { if (!restoringFocus) awaited = null; selectKey(item.key, false); } },
     }, whose(item), h("span", { class: "row-text" }, h("span", { class: "row-title", text: item.title }), h("span", { class: "row-sub", text: subline(item) })), item.chip ? h("span", { class: `chip ${toneClass(item.chip.tone)}`, text: str(item.chip.text) }) : null),
     h("div", { class: "row-verbs" }, verbButtons(item, 2)));
 }
@@ -1385,11 +1412,12 @@ async function runVerb(item, verb, reason, extra = {}) {
   const list = sortedItems();
   const i = list.findIndex((x) => x.key === item.key);
   const next = list[i + 1] ?? list[i - 1];
+  const links = linksOpened;
   const result = await runAction(item.tool, { action: verb.id, id: item.id, ...(reason ? { reason } : {}) }, { label: verb.label, inbox: false, ...extra });
   if (!result?.ok) return;
   await pollInbox();
-  // Triage flow: the next item takes the handled one's place, in the list and in the peek.
-  if (next && !sortedItems().some((x) => x.key === item.key)) {
+  // Triage flow: the next item takes the handled one's place, in the list and in the peek, unless a link was opened since.
+  if (next && links === linksOpened && !sortedItems().some((x) => x.key === item.key)) {
     const peeking = state.peekKey === `item:${item.key}`;
     selectKey(next.key);
     if (peeking) openPeek(next.key);
@@ -2391,7 +2419,7 @@ function staticNodeCards() {
       staticTransport.setToken(node.id, token);
       node.draft = "";
       await loadTools();
-      route();
+      route(false); // a redraw: the address was not opened again
       await pollInbox();
     };
     return h("section", { class: "card", "data-node": node.id },
@@ -2723,6 +2751,10 @@ $("mini-open").addEventListener("click", popOutMini);
 $("pet").addEventListener("click", openOldestNeed);
 $("palette-key").textContent = isMac ? "⌘K" : "Ctrl K";
 window.addEventListener("hashchange", route);
+// #223: any input ends the wait for a linked item. Capture runs this before the handler that may open the next link.
+for (const type of ["pointerdown", "wheel", "click", "keydown"]) {
+  document.addEventListener(type, (e) => { if (!e.repeat && !["Shift", "Control", "Alt", "Meta"].includes(e.key)) awaited = null; }, { capture: true, passive: true });
+}
 
 // ---------- loop ----------
 function tick() {
