@@ -1278,12 +1278,12 @@ function sortedItems() {
   const items = visibleItems();
   return GROUPS.flatMap(([g]) => items.filter((i) => i.group === g).sort((a, b) => Number(b.push === true) - Number(a.push === true) || Date.parse(a.at) - Date.parse(b.at)));
 }
-// A long group shows its first rows until the person asks for the rest, or an item further down is in use.
+// The row the person picked or a link named. Until its tool has answered it can name an item that is not listed yet.
+let chosenKey = null;
+// A long group shows its first rows. It opens, until the person leaves Inbox, when a row further down is in use.
 const openGroups = new Set();
-// True until the person picks a row: a default selection never opens a group.
-let defaultSelection = true;
-function shownRows(g, group) {
-  if (group.slice(INBOX_ROWS).some((i) => i.key === state.selectedKey || i.key === reasonBox?.key)) openGroups.add(g);
+function shownRows(g, group, inUse) {
+  if (group.slice(INBOX_ROWS).some((i) => inUse.includes(i.key))) openGroups.add(g);
   return openGroups.has(g) ? group : group.slice(0, INBOX_ROWS);
 }
 function leadText(items) {
@@ -1293,23 +1293,28 @@ function leadText(items) {
   // Results are counted on their own: they are to read, not to decide.
   const head = d ? `${plural(d, "decision")} ${d === 1 ? "needs" : "need"} you.` : rv ? `${plural(rv, "review")} ${rv === 1 ? "waits" : "wait"} for you.` : c ? `${plural(c, "candidate")} ${c === 1 ? "waits" : "wait"} for you.` : a ? `${plural(a, "alert")}.` : `${plural(rs, "result")} to read.`;
   const rest = [d && rv ? plural(rv, "review") : "", (d || rv || c || a) && rs ? `${plural(rs, "result")} to read` : "", (d || rv) && c ? plural(c, "candidate") : "", (d || rv || c) && a ? plural(a, "alert") : ""].filter(Boolean);
-  return [head, rest.length ? `Also waiting: ${rest.join(", ")}.` : items.some((i) => i.push === true) ? "Notified items first, then oldest first." : "Oldest first in each group."];
+  return [head, rest.length ? `Also waiting: ${rest.join(", ")}.` : items.some((i) => i.push === true) ? "Items marked for push first, then oldest first." : "Oldest first in each group."];
 }
 function renderInbox(force = false) {
   const view = $("view-inbox");
   const items = sortedItems();
   const failed = [...state.inbox].filter(([, e]) => e.failed).map(([t]) => toolById(t)?.title ?? t);
+  const focusRow = document.activeElement?.closest?.(".row");
+  const focusKey = focusRow?.dataset.key;
+  const listed = (key) => items.some((i) => i.key === key);
+  const source = chosenKey && state.inbox.get(chosenKey.split(":")[0]);
+  if (source && !source.failed && !listed(chosenKey)) chosenKey = null;
+  const shown = new Map(GROUPS.map(([g]) => [g, shownRows(g, items.filter((i) => i.group === g), [chosenKey, focusKey, reasonBox?.key])]));
+  // A selection nobody made stays on its row while that row is drawn, so a key never acts on an item that just arrived.
+  if (chosenKey && listed(chosenKey)) state.selectedKey = chosenKey;
+  else if (![...shown.values()].flat().some((i) => i.key === state.selectedKey)) state.selectedKey = items[0]?.key ?? null;
   const sig = JSON.stringify([items, failed, state.selectedKey, readyTools().length, readOnly()]);
   if (!force && sig === state.inboxSig) return;
   state.inboxSig = sig;
-  const focusRow = document.activeElement?.closest?.(".row");
-  const focusKey = focusRow?.dataset.key;
+  const arrived = chosenKey && listed(chosenKey) && !view.querySelector(`.row[data-key="${CSS.escape(chosenKey)}"]`);
   const moreFocus = document.activeElement?.closest?.(".group-more")?.dataset.group;
   const focusIndex = focusRow ? [...focusRow.querySelectorAll("button")].indexOf(document.activeElement) : -1;
   const reasonFocused = Boolean(reasonBox) && reasonBox.el.contains(document.activeElement);
-  if (!items.some((i) => i.key === state.selectedKey)) defaultSelection = true;
-  // It keeps its row, so a key never acts on an item that just arrived, until rows from a slower tool push it past the limit.
-  if (defaultSelection && !GROUPS.some(([g]) => items.filter((i) => i.group === g).slice(0, INBOX_ROWS).some((i) => i.key === state.selectedKey))) state.selectedKey = items[0]?.key ?? null;
   const [lead, sub] = leadText(items);
   const sources = readyTools().filter((t) => t.capabilities?.inbox);
   const kids = [h("h1", { class: "lead", id: "inbox-lead", text: lead }), h("p", { class: "sub", text: sub })];
@@ -1321,7 +1326,7 @@ function renderInbox(force = false) {
   for (const [g, label] of GROUPS) {
     const group = items.filter((i) => i.group === g);
     if (!group.length) continue;
-    const rows = shownRows(g, group);
+    const rows = shown.get(g);
     kids.push(h("section", { class: "group", "aria-labelledby": `g-${g}` },
       h("h2", { id: `g-${g}` }, h("span", { text: label }), h("span", { class: "badge", text: String(group.length) }),
         g === "result" && group.some((i) => i.seen) ? h("button", { type: "button", class: "btn group-command", disabled: readOnly(), title: readOnly() ? RO_TITLE : undefined, onclick: () => markAllRead(group), text: "Mark all read" }) : null),
@@ -1335,6 +1340,8 @@ function renderInbox(force = false) {
   const row = focusKey && !reasonFocused ? view.querySelector(`.row[data-key="${CSS.escape(focusKey)}"]`) : null;
   if (row) (row.querySelectorAll("button")[focusIndex] ?? row.querySelector(".row-main"))?.focus({ preventScroll: true });
   if (!$("sheet-body").contains(reasonBox?.el)) placeReason(reasonFocused);
+  // A linked item that loads late gets the focus a loaded one gets, unless the person is already somewhere else.
+  if (arrived && (document.activeElement ?? document.body) === document.body) selectKey(chosenKey);
 }
 function whose(item) {
   if (item.group === "alert") return h("span", { class: "whose alert", title: "Alert" }, icon("alert"));
@@ -1370,14 +1377,13 @@ function rowFor(item) {
       type: "button", class: "row-main", "aria-current": selected ? "true" : undefined,
       "aria-keyshortcuts": "Space Enter 1 2 H", onclick: () => { selectKey(item.key); openPeek(item.key); },
       // Keys act on the focused row, so focus and selection never disagree.
-      onfocus: () => { defaultSelection = false; if (state.selectedKey !== item.key) selectKey(item.key, false); },
+      onfocus: () => { chosenKey = item.key; if (state.selectedKey !== item.key) selectKey(item.key, false); },
     }, whose(item), h("span", { class: "row-text" }, h("span", { class: "row-title", text: item.title }), h("span", { class: "row-sub", text: subline(item) })), item.chip ? h("span", { class: `chip ${toneClass(item.chip.tone)}`, text: str(item.chip.text) }) : null),
     h("div", { class: "row-verbs" }, verbButtons(item, 2)));
 }
 const toneClass = (tone) => (["ok", "warn", "err"].includes(tone) ? tone : "");
 function selectKey(key, focus = true) {
-  state.selectedKey = key;
-  defaultSelection = false;
+  state.selectedKey = chosenKey = key;
   // A row past the group limit is not drawn until its item is selected.
   if (state.route.area === "inbox" && !$("view-inbox").querySelector(`.row[data-key="${CSS.escape(key)}"]`) && visibleItems().some((i) => i.key === key)) renderInbox(true);
   for (const row of document.querySelectorAll("#view-inbox .row")) {
@@ -1397,7 +1403,8 @@ function moveSelection(step) {
 }
 const selectedItem = () => sortedItems().find((i) => i.key === state.selectedKey);
 async function runVerb(item, verb, reason, extra = {}) {
-  defaultSelection = false;
+  // Acting on the selected row picks it. Acting on another row picks nothing, and ends the wait for a linked item.
+  chosenKey = [item.key, chosenKey].includes(state.selectedKey) ? state.selectedKey : null;
   if (verb.form) { openAnswer(item, verb); return; }
   if ((verb.reason === "required" || verb.reason === "optional") && reason === undefined) { askReason(item, verb); return; }
   const list = sortedItems();
@@ -1660,6 +1667,7 @@ function snooze(item) {
   const sn = snoozes();
   sn[item.key] = { at: item.at, until: Date.now() + SNOOZE_MS };
   store("acon.snooze", sn);
+  chosenKey = null;
   moveSelection(1);
   renderInbox(true);
   renderRail();
@@ -1694,7 +1702,7 @@ function closeSheet() {
   sheetReturn = null;
 }
 function openPeek(key) {
-  defaultSelection = false;
+  chosenKey = key;
   state.peekKey = `item:${key}`;
   renderPeek();
 }

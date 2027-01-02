@@ -9,6 +9,7 @@ const selection = between("function rowFor(", "const selectedItem");
 const routing = between("function route()", "\n}\n") + "\n}\n";
 const groups = between("const GROUPS =", "const NEEDS_ME");
 const peek = between("function openPeek(", "let peekSig");
+const acting = between("async function runVerb(", "\n}\n") + "\n}\n" + between("function snooze(", "\n}\n") + "\n}\n";
 const limit = between("const INBOX_ROWS =", "const TOOLS_MS");
 
 type El = { tag: string; props: Record<string, any>; kids: El[] };
@@ -17,11 +18,13 @@ const flush = async () => { for (let i = 0; i < 20; i++) await new Promise((reso
 
 /** Runs the shell's own inbox code over a small element tree. Provider answers are given per test. */
 function harness(answers: Record<string, () => Promise<any[]>>) {
-  const focused: string[] = [];
+  const focused: string[] = [], snoozed: Record<string, object> = {};
+  const document: any = { activeElement: null, body: {}, querySelectorAll: () => rows().map(node) };
   const all = (el: El): El[] => [el, ...el.kids.flatMap(all)];
   let drawn: El[] = [], next: any = { area: "inbox", params: {} };
   const node = (el: El) => ({ dataset: { key: el.props["data-key"] }, classList: { toggle() {} }, scrollIntoView() {},
-    querySelector: () => ({ toggleAttribute() {}, focus: () => { focused.push(el.props["data-key"]); } }) });
+    querySelector: () => control(el), querySelectorAll: () => [control(el), control(el)] });
+  const control = (el: El) => ({ toggleAttribute() {}, focus: () => { focused.push(el.props["data-key"]); } });
   const rows = () => drawn.flatMap(all).filter((el) => /^row( |$)/.test(String(el.props.class ?? "")));
   const view = { replaceChildren: (...kids: El[]) => { drawn = kids; }, querySelector: (q: string) => {
     const key = /data-key="([^"]+)"/.exec(q)?.[1];
@@ -29,20 +32,22 @@ function harness(answers: Record<string, () => Promise<any[]>>) {
     return found ? node(found) : null;
   } };
   const state: any = { panels: new Map(), inbox: new Map(), route: { area: "inbox" }, selectedKey: null, peekKey: null, inboxSig: "" };
-  const api: any = runInNewContext(`let reasonBox = null;\n${groups}\n${limit}\n${inbox}\n${selection}\n${peek}\n${routing}
-    ({ selectKey, openPeek, route, moveSelection, pollInbox, sortedItems, setReason: (value) => { reasonBox = value; } })`, {
-    state, Date, CSS: { escape: (value: string) => value }, INBOX_MS: 5000, adaptivePollMs: () => 5000, store: () => ({}),
+  const api: any = runInNewContext(`let reasonBox = null;\n${groups}\n${limit}\n${inbox}\n${selection}\n${peek}\n${acting}\n${routing}
+    ({ runVerb, snooze, selectKey, openPeek, route, moveSelection, pollInbox, sortedItems, setReason: (value) => { reasonBox = value; } })`, {
+    state, Date, CSS: { escape: (value: string) => value }, INBOX_MS: 5000, adaptivePollMs: () => 5000, SNOOZE_MS: 3600000, toast() {}, store: (_key: string, value?: object) => value ? Object.assign(snoozed, value) : { ...snoozed },
+    askReason: (of: any) => { api.setReason({ key: of.key, el: { contains: () => false } }); }, runAction: async () => ({ ok: false }),
     str: (value: unknown) => String(value ?? ""), plural: (n: number, word: string) => `${n} ${word}${n === 1 ? "" : "s"}`,
     readyTools: () => Object.keys(answers).map((tool) => ({ tool, capabilities: { inbox: true } })), toolById: () => undefined, readOnly: () => false,
     h: (tag: string, props: any, ...kids: any[]): El => ({ tag, props: props ?? {}, kids: kids.flat().filter(Boolean) }), icon: () => null,
     $: (id: string) => id === "view-inbox" ? view : { contains: () => false, hidden: true, focus() {}, classList: { toggle() {} } },
-    document: { activeElement: null, querySelectorAll: () => rows().map(node) },
+    document,
     staticTransport: null, parseRoute: () => next, pip: {}, updateReadOnly() {}, renderCrumbs() {}, renderTabs() {}, showTool() {},
     whose: () => null, verbButtons: () => [], subline: () => "", validForm: () => true, hashFor: () => "", placeReason() {}, markAllRead() {},
     renderRail() {}, renderMini() {}, renderPeek() {}, clientError() {},
     post: async (url: string) => ({ status: 200, data: { items: await answers[url.split("/")[2]!]!() }, headers: {} }),
   });
-  return { api, state, focused, go: (value: object) => { next = value; api.route(); }, keys: () => rows().map((el) => el.props["data-key"]),
+  const focusVerb = (key: string) => { const row = { dataset: { key }, querySelectorAll: () => [null, document.activeElement] }; document.activeElement = { closest: (q: string) => q === ".row" ? row : null }; };
+  return { api, state, focused, focusVerb, go: (value: object) => { next = value; api.route(); }, keys: () => rows().map((el) => el.props["data-key"]),
     badges: () => drawn.flatMap(all).filter((el) => el.props.class === "badge").map((el) => el.props.text), more: () => drawn.flatMap(all).filter((el) => String(el.props.class).includes("group-more")) };
 }
 const reviews = Array.from({ length: 50 }, (_, i) => item(`r${i}`, "review", i));
@@ -125,4 +130,57 @@ test("leaving Inbox folds its groups, and a link to a hidden item draws it", asy
   expect(h.keys()).toHaveLength(20);
   h.go({ area: "inbox", params: { id: "demo:r42" } });
   expect(h.state.selectedKey).toBe("demo:r42"); expect(h.keys()).toContain("demo:r42");
+});
+
+test("a link waits for its tool: an earlier answer from another tool does not replace it", async () => {
+  for (const first of [[], [item("newer", "review", 99)]]) {
+    let release!: (items: any[]) => void;
+    const h = harness({ fast: async () => first, slow: () => new Promise((resolve) => { release = resolve; }) });
+    h.go({ area: "inbox", params: { id: "slow:r42" } });
+    const done = h.api.pollInbox(); await flush();
+    expect(h.state.selectedKey).toBe(first.length ? "fast:newer" : null);
+    release(reviews); await done;
+    expect(h.state.selectedKey).toBe("slow:r42");
+    expect(h.keys()).toContain("slow:r42");
+    expect(h.focused.at(-1)).toBe("slow:r42");
+  }
+});
+
+test("a choice made while a linked item loads wins, and an answer without the item ends the wait", async () => {
+  const newer = { ...item("newer", "review", 99), tool: "fast", key: "fast:newer" }, other = { ...item("other", "candidate", 99), tool: "fast", key: "fast:other" };
+  const acts: [string, (h: ReturnType<typeof harness>) => void][] = [["select", (h) => h.api.selectKey("fast:newer")], ["verb", (h) => { void h.api.runVerb(newer, { id: "ok" }); }],
+    ["verb on another row", (h) => { void h.api.runVerb(other, { id: "ok" }); }], ["snooze", (h) => h.api.snooze(newer)]];
+  for (const [name, act] of acts) {
+    let release!: (items: any[]) => void;
+    const h = harness({ fast: async () => [newer, other], slow: () => new Promise((resolve) => { release = resolve; }) });
+    h.go({ area: "inbox", params: { id: "slow:r42" } });
+    const done = h.api.pollInbox(); await flush(); act(h);
+    release(reviews); await done;
+    expect([name, h.state.selectedKey === "slow:r42"]).toEqual([name, false]);
+  }
+  let answer: any[] = [];
+  const h = harness({ demo: async () => answer });
+  h.go({ area: "inbox", params: { id: "demo:r42" } });
+  await h.api.pollInbox();
+  answer = reviews; await h.api.pollInbox();
+  expect(h.state.selectedKey).toBe("demo:r0"); expect(h.keys()).toHaveLength(20);
+});
+
+test("a verb on another row does not make the default selection a choice", async () => {
+  let release!: (items: any[]) => void;
+  const other = { ...item("other", "candidate", 99), tool: "fast", key: "fast:other" };
+  const h = harness({ fast: async () => [item("newer", "review", 99), other], slow: () => new Promise((resolve) => { release = resolve; }) });
+  const done = h.api.pollInbox(); await flush();
+  void h.api.runVerb(other, { id: "drop", reason: "required" });
+  release(reviews); await done;
+  expect(h.keys()).toHaveLength(21); expect(h.more()).toHaveLength(1); expect(h.keys()).toContain("fast:other");
+});
+
+test("a row with keyboard focus on a verb stays drawn when an earlier item arrives", async () => {
+  let list = [...reviews.slice(0, 20), item("alarm", "alert", 99)];
+  const h = harness({ demo: async () => list });
+  await h.api.pollInbox(); h.api.selectKey("demo:alarm"); h.focusVerb("demo:r19");
+  list = [...list, item("urgent", "review", 99, { push: true })]; await h.api.pollInbox();
+  expect(h.keys()).toContain("demo:r19"); expect(h.keys()).toHaveLength(22);
+  expect(h.focused.at(-1)).toBe("demo:r19"); expect(h.state.selectedKey).toBe("demo:alarm");
 });
