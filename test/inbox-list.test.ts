@@ -44,7 +44,7 @@ function harness(answers: Record<string, () => Promise<any[]>>) {
     staticTransport: null, parseRoute: () => next, pip: {}, updateReadOnly() {}, renderCrumbs() {}, renderTabs() {}, showTool() {},
     whose: () => null, verbButtons: () => [], subline: () => "", validForm: () => true, hashFor: () => "", placeReason() {}, markAllRead() {},
     renderRail() {}, renderMini() {}, renderPeek() {}, clientError() {},
-    post: async (url: string) => ({ status: 200, data: { items: await answers[url.split("/")[2]!]!() }, headers: {} }),
+    post: async (url: string) => { const items: any[] = await answers[url.split("/")[2]!]!(); return items[0] === "fail" ? { status: 502, data: {}, headers: {} } : { status: 200, data: { items }, headers: {} }; },
   });
   const focusVerb = (key: string) => { const row = { dataset: { key }, querySelectorAll: () => [null, document.activeElement] }; document.activeElement = { closest: (q: string) => q === ".row" ? row : null }; };
   return { api, state, focused, focusVerb, go: (value: object) => { next = value; api.route(); }, keys: () => rows().map((el) => el.props["data-key"]),
@@ -149,21 +149,25 @@ test("a link waits for its tool: an earlier answer from another tool does not re
 test("a choice made while a linked item loads wins, and an answer without the item ends the wait", async () => {
   const newer = { ...item("newer", "review", 99), tool: "fast", key: "fast:newer" }, other = { ...item("other", "candidate", 99), tool: "fast", key: "fast:other" };
   const acts: [string, (h: ReturnType<typeof harness>) => void][] = [["select", (h) => h.api.selectKey("fast:newer")], ["verb", (h) => { void h.api.runVerb(newer, { id: "ok" }); }],
-    ["verb on another row", (h) => { void h.api.runVerb(other, { id: "ok" }); }], ["snooze", (h) => h.api.snooze(newer)]];
+    ["verb on another row", (h) => { void h.api.runVerb(other, { id: "ok" }); }], ["snooze", (h) => h.api.snooze(newer)],
+    ["peek", (h) => h.api.openPeek("fast:newer")], ["leave and return", (h) => { h.go({ area: "tool", tool: "fast", params: {} }); h.go({ area: "inbox", params: {} }); }]];
   for (const [name, act] of acts) {
     let release!: (items: any[]) => void;
     const h = harness({ fast: async () => [newer, other], slow: () => new Promise((resolve) => { release = resolve; }) });
     h.go({ area: "inbox", params: { id: "slow:r42" } });
     const done = h.api.pollInbox(); await flush(); act(h);
     release(reviews); await done;
-    expect([name, h.state.selectedKey === "slow:r42"]).toEqual([name, false]);
+    expect([name, h.state.selectedKey === "slow:r42", h.more().length]).toEqual([name, false, name === "select" || name === "verb" || name === "peek" ? 0 : 1]);
   }
-  let answer: any[] = [];
-  const h = harness({ demo: async () => answer });
-  h.go({ area: "inbox", params: { id: "demo:r42" } });
-  await h.api.pollInbox();
-  answer = reviews; await h.api.pollInbox();
-  expect(h.state.selectedKey).toBe("demo:r0"); expect(h.keys()).toHaveLength(20);
+  // A static shell names its tools "node:tool". A failed answer says nothing about the item, so the wait goes on.
+  for (const tool of ["demo", "node:demo"]) for (const first of [[], ["fail"]]) {
+    let answer: any[] = first;
+    const h = harness({ [tool]: async () => answer });
+    h.go({ area: "inbox", params: { id: `${tool}:r42` } });
+    await h.api.pollInbox(); h.state.inbox.get(tool).next = 0;
+    answer = reviews; await h.api.pollInbox();
+    expect([tool, h.state.selectedKey, h.keys().length]).toEqual([tool, `${tool}:${first.length ? "r42" : "r0"}`, first.length ? 50 : 20]);
+  }
 });
 
 test("a verb on another row does not make the default selection a choice", async () => {
@@ -183,4 +187,40 @@ test("a row with keyboard focus on a verb stays drawn when an earlier item arriv
   list = [...list, item("urgent", "review", 99, { push: true })]; await h.api.pollInbox();
   expect(h.keys()).toContain("demo:r19"); expect(h.keys()).toHaveLength(22);
   expect(h.focused.at(-1)).toBe("demo:r19"); expect(h.state.selectedKey).toBe("demo:alarm");
+});
+
+test("rows in use stay drawn, and nothing else opens a group, through every pair of events", async () => {
+  const list = () => [...reviews.slice(0, 30), item("alarm", "alert", 99), item("cand", "candidate", 99)];
+  const starts = ["default", "picked", "focused verb", "reason box"], events = ["earlier rows", "item gone", "tool fails", "tool recovers", "leave and return", "verb on another row", "snooze selected", "next"];
+  for (const start of starts) for (const first of events) for (const second of events) {
+    let answer: any[] | null = list(), last = answer, n = 0;
+    const h = harness({ demo: async () => answer ?? ["fail"] });
+    await h.api.pollInbox();
+    // Every row somebody uses, by why it is in use. Row 15 is drawn at first and moves past the limit when rows arrive.
+    let picked = "", focus = "", reason = "", opened = false;
+    if (start === "picked") h.api.selectKey(picked = "demo:r15");
+    if (start === "focused verb") h.focusVerb(focus = "demo:r15");
+    if (start === "reason box") { h.api.setReason({ key: reason = "demo:r15", el: { contains: () => false } }); }
+    for (const event of [first, second]) {
+      const label = [start, first, second, event].join(" / "), selected = h.state.selectedKey;
+      if (event === "earlier rows") { last = [...last, ...Array.from({ length: 8 }, () => item(`new${n++}`, "review", -n))]; if (answer) answer = last; }
+      if (event === "item gone") { last = last.filter((i) => i.id !== "r15"); if (answer) answer = last; }
+      if (event === "tool fails") answer = null;
+      if (event === "tool recovers") answer = last;
+      if (event === "leave and return") { h.go({ area: "tool", tool: "demo", params: {} }); opened = false; h.go({ area: "inbox", params: {} }); }
+      if (event === "verb on another row") void h.api.runVerb(h.api.sortedItems().find((i: any) => i.id === "cand"), { id: "ok" });
+      if (event === "snooze selected") { const i = h.api.sortedItems().find((x: any) => x.key === selected); h.api.snooze(i); picked = h.state.selectedKey; }
+      if (event === "next") { h.api.moveSelection(1); picked = h.state.selectedKey; }
+      await h.api.pollInbox();
+      const keys = h.keys(), all = h.api.sortedItems().map((i: any) => i.key), review = h.api.sortedItems().filter((i: any) => i.group === "review").map((i: any) => i.key);
+      const used = [picked, focus, reason].filter((key) => all.includes(key));
+      if (used.some((key) => review.indexOf(key) >= 20)) opened = true;
+      expect([label, used.filter((key) => !keys.includes(key))]).toEqual([label, []]);
+      expect([label, keys.filter((key) => review.includes(key)).length]).toEqual([label, opened ? review.length : Math.min(20, review.length)]);
+      expect([label, keys.includes(h.state.selectedKey)]).toEqual([label, true]);
+      if (picked && all.includes(picked)) expect([label, h.state.selectedKey]).toEqual([label, picked]);
+      else if (event !== "item gone" && keys.includes(selected)) expect([label, h.state.selectedKey]).toEqual([label, selected]);
+      if (picked && !all.includes(picked)) picked = "";
+    }
+  }
 });

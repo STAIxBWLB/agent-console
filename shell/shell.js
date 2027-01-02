@@ -1091,7 +1091,8 @@ function route() {
   renderRail();
   renderCrumbs();
   renderTabs();
-  if (prev.area === "inbox" && r.area !== "inbox") openGroups.clear();
+  // Leaving Inbox folds its groups and ends the wait for a linked item.
+  if (prev.area === "inbox" && r.area !== "inbox") { openGroups.clear(); if (!visibleItems().some((i) => i.key === chosenKey)) chosenKey = null; }
   if (r.area === "inbox") { renderInbox(true); if (r.params.id) selectKey(r.params.id, true); }
   if (r.area === "system") { renderSystem(); if (!pushState.checked) void refreshPushState(); }
   if (r.area === "audit") showAudit();
@@ -1302,7 +1303,7 @@ function renderInbox(force = false) {
   const focusRow = document.activeElement?.closest?.(".row");
   const focusKey = focusRow?.dataset.key;
   const listed = (key) => items.some((i) => i.key === key);
-  const source = chosenKey && state.inbox.get(chosenKey.split(":")[0]);
+  const source = [...state.inbox].find(([tool]) => chosenKey?.startsWith(`${tool}:`))?.[1];
   if (source && !source.failed && !listed(chosenKey)) chosenKey = null;
   const shown = new Map(GROUPS.map(([g]) => [g, shownRows(g, items.filter((i) => i.group === g), [chosenKey, focusKey, reasonBox?.key])]));
   // A selection nobody made stays on its row while that row is drawn, so a key never acts on an item that just arrived.
