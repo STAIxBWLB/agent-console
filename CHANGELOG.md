@@ -2,6 +2,15 @@
 
 ## [Unreleased]
 
+### Fixed
+
+- Selecting a phone notification opens the item it is about, instead of the top of Inbox. The push payload is unchanged (#220).
+- A repeated notification for one item no longer stacks beside the first on iPhone and iPad: iOS does not replace notifications that share a tag, so the service worker closes the older ones itself (#220).
+
+### Changed
+
+- Inbox shows the first 20 items of each group with a button for the rest, and items with `push: true` come first in their group, so a long group no longer hides the ones below it (#220).
+
 ## [0.4.6] - 2027-01-01
 
 ### Fixed

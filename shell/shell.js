@@ -10,6 +10,7 @@ const NEEDS_ME = new Set(["decision", "review", "candidate"]);
 const TOOL_ORDER = ["ahub", "amem", "vmem"];
 const TOKENS = ["bg", "surface", "surface-2", "line", "line-2", "line-control", "scrim", "text", "text-2", "accent", "accent-soft", "accent-text", "on-accent", "ok", "ok-soft", "warn", "warn-soft", "err", "err-soft", "focus"].map((t) => `--acon-${t}`);
 const INBOX_MS = 5000;
+const INBOX_ROWS = 20;
 const TOOLS_MS = 30000;
 const PING_MS = 60000;
 const SNOOZE_MS = 60 * 60 * 1000;
@@ -1090,7 +1091,12 @@ function route() {
   renderRail();
   renderCrumbs();
   renderTabs();
-  if (r.area === "inbox") { renderInbox(true); if (r.params.id) selectKey(r.params.id, true); }
+  if (prev.area === "inbox" && r.area !== "inbox") openGroups.clear();
+  if (r.area === "inbox") {
+    renderInbox(true);
+    if (r.params.id) selectKey(r.params.id, true);
+    if (r.params.push) followPush(r.params.push);
+  }
   if (r.area === "system") { renderSystem(); if (!pushState.checked) void refreshPushState(); }
   if (r.area === "audit") showAudit();
   if (r.area === "fleet") fleetView.show();
@@ -1234,10 +1240,40 @@ function inboxOnce(t, fresh) {
   inboxFlight.set(t.tool, { done });
   return done;
 }
+// #220: a notification carries only the hash of its tool and item id (src/push.ts); find the loaded item with that hash.
+let pushedTag = "";
+async function pushTagOf(item) {
+  const hash = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(JSON.stringify([item.tool, item.id])));
+  return btoa(String.fromCharCode(...new Uint8Array(hash))).replaceAll("+", "-").replaceAll("/", "_").slice(0, 32);
+}
+async function openPushed(last = false) {
+  const tag = pushedTag;
+  for (const item of tag ? visibleItems() : []) {
+    if (await pushTagOf(item) !== tag) continue;
+    // The person moved on, or another pass already opened it.
+    if (pushedTag !== tag || state.route.area !== "inbox") return;
+    selectKey(item.key, true);
+    openPeek(item.key);
+    return;
+  }
+  if (!last || !tag || pushedTag !== tag) return;
+  pushedTag = "";
+  if (state.route.area === "inbox") toast([...state.inbox.values()].some((e) => e.failed) ? "The item from that notification was not found; some tools could not refresh." : "The item from that notification is not in the inbox now.");
+}
+function followPush(tag) {
+  // Out of the address at once: a reload must not jump again, and a second tap on the same item must.
+  history.replaceState(null, "", hashFor("inbox"));
+  if (!/^[A-Za-z0-9_-]{32}$/.test(tag) || !crypto.subtle) return;
+  pushedTag = tag;
+  void openPushed();
+  // Only a fresh answer from every tool can say that the item is gone.
+  pollInbox().then(() => openPushed(true)).catch((error) => clientError("acon", "inbox", error));
+}
 function renderInboxSources() {
   renderRail(); renderMini();
   if (state.route.area === "inbox") renderInbox();
   if (state.peekKey?.startsWith("item:")) renderPeek();
+  if (pushedTag) void openPushed();
 }
 async function pollInbox(fresh = true) {
   const tools = readyTools().filter((t) => t.capabilities?.inbox);
@@ -1274,7 +1310,13 @@ async function inboxFetch(t, seq) {
 }
 function sortedItems() {
   const items = visibleItems();
-  return GROUPS.flatMap(([g]) => items.filter((i) => i.group === g).sort((a, b) => Date.parse(a.at) - Date.parse(b.at)));
+  return GROUPS.flatMap(([g]) => items.filter((i) => i.group === g).sort((a, b) => Number(b.push === true) - Number(a.push === true) || Date.parse(a.at) - Date.parse(b.at)));
+}
+// A long group shows its first rows until the person asks for the rest, or an item further down is in use.
+const openGroups = new Set();
+function shownRows(g, group) {
+  if (group.slice(INBOX_ROWS).some((i) => i.key === state.selectedKey || i.key === reasonBox?.key)) openGroups.add(g);
+  return openGroups.has(g) ? group : group.slice(0, INBOX_ROWS);
 }
 function leadText(items) {
   const n = (g) => items.filter((i) => i.group === g).length;
@@ -1283,7 +1325,7 @@ function leadText(items) {
   // Results are counted on their own: they are to read, not to decide.
   const head = d ? `${plural(d, "decision")} ${d === 1 ? "needs" : "need"} you.` : rv ? `${plural(rv, "review")} ${rv === 1 ? "waits" : "wait"} for you.` : c ? `${plural(c, "candidate")} ${c === 1 ? "waits" : "wait"} for you.` : a ? `${plural(a, "alert")}.` : `${plural(rs, "result")} to read.`;
   const rest = [d && rv ? plural(rv, "review") : "", (d || rv || c || a) && rs ? `${plural(rs, "result")} to read` : "", (d || rv) && c ? plural(c, "candidate") : "", (d || rv || c) && a ? plural(a, "alert") : ""].filter(Boolean);
-  return [head, rest.length ? `Also waiting: ${rest.join(", ")}.` : "Oldest first in each group."];
+  return [head, rest.length ? `Also waiting: ${rest.join(", ")}.` : items.some((i) => i.push === true) ? "Notified items first, then oldest first." : "Oldest first in each group."];
 }
 function renderInbox(force = false) {
   const view = $("view-inbox");
@@ -1294,6 +1336,7 @@ function renderInbox(force = false) {
   state.inboxSig = sig;
   const focusRow = document.activeElement?.closest?.(".row");
   const focusKey = focusRow?.dataset.key;
+  const moreFocus = document.activeElement?.closest?.(".group-more")?.dataset.group;
   const focusIndex = focusRow ? [...focusRow.querySelectorAll("button")].indexOf(document.activeElement) : -1;
   const reasonFocused = Boolean(reasonBox) && reasonBox.el.contains(document.activeElement);
   if (!items.some((i) => i.key === state.selectedKey)) state.selectedKey = items[0]?.key ?? null;
@@ -1308,12 +1351,16 @@ function renderInbox(force = false) {
   for (const [g, label] of GROUPS) {
     const group = items.filter((i) => i.group === g);
     if (!group.length) continue;
+    const rows = shownRows(g, group);
     kids.push(h("section", { class: "group", "aria-labelledby": `g-${g}` },
       h("h2", { id: `g-${g}` }, h("span", { text: label }), h("span", { class: "badge", text: String(group.length) }),
         g === "result" && group.some((i) => i.seen) ? h("button", { type: "button", class: "btn group-command", disabled: readOnly(), title: readOnly() ? RO_TITLE : undefined, onclick: () => markAllRead(group), text: "Mark all read" }) : null),
-      h("ul", { class: "rows" }, group.map(rowFor))));
+      h("ul", { class: "rows" }, rows.map(rowFor)),
+      // Selecting the first hidden row draws the whole group and moves focus there.
+      rows.length < group.length ? h("button", { type: "button", class: "btn group-more", "data-group": g, onclick: () => selectKey(group[INBOX_ROWS].key), text: `Show all ${group.length}` }) : null));
   }
   view.replaceChildren(...kids);
+  if (moreFocus) view.querySelector(`.group-more[data-group="${moreFocus}"]`)?.focus({ preventScroll: true });
   // Focus returns to the same control of the same row (title or verb), so background updates never move it.
   const row = focusKey && !reasonFocused ? view.querySelector(`.row[data-key="${CSS.escape(focusKey)}"]`) : null;
   if (row) (row.querySelectorAll("button")[focusIndex] ?? row.querySelector(".row-main"))?.focus({ preventScroll: true });
@@ -1360,6 +1407,9 @@ function rowFor(item) {
 const toneClass = (tone) => (["ok", "warn", "err"].includes(tone) ? tone : "");
 function selectKey(key, focus = true) {
   state.selectedKey = key;
+  pushedTag = ""; // any selection ends the wait for a notified item
+  // A row past the group limit is not drawn until its item is selected.
+  if (state.route.area === "inbox" && !$("view-inbox").querySelector(`.row[data-key="${CSS.escape(key)}"]`) && visibleItems().some((i) => i.key === key)) renderInbox(true);
   for (const row of document.querySelectorAll("#view-inbox .row")) {
     const on = row.dataset.key === key;
     row.classList.toggle("selected", on);
