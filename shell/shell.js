@@ -6,11 +6,13 @@ import { snapshotHeaders } from "./snapshot-headers.js";
 import { ICONS as TABLER } from "./vendor/icons/icons.js";
 const NODE = "local";
 const GROUPS = [["decision", "Needs your decision"], ["review", "To review"], ["result", "Results"], ["candidate", "Candidates"], ["alert", "Alerts"]];
+// Inbox lists items marked for push first, so a notification leads to the top of the page. A result is never pushed.
+const SECTIONS = [["push", "Marked for push"], ...GROUPS];
+const sectionOf = (item) => item.push === true && item.group !== "result" ? "push" : item.group;
 const NEEDS_ME = new Set(["decision", "review", "candidate"]);
 const TOOL_ORDER = ["ahub", "amem", "vmem"];
 const TOKENS = ["bg", "surface", "surface-2", "line", "line-2", "line-control", "scrim", "text", "text-2", "accent", "accent-soft", "accent-text", "on-accent", "ok", "ok-soft", "warn", "warn-soft", "err", "err-soft", "focus"].map((t) => `--acon-${t}`);
 const INBOX_MS = 5000;
-const INBOX_ROWS = 20;
 const TOOLS_MS = 30000;
 const PING_MS = 60000;
 const SNOOZE_MS = 60 * 60 * 1000;
@@ -1091,8 +1093,6 @@ function route() {
   renderRail();
   renderCrumbs();
   renderTabs();
-  // Leaving Inbox folds its groups and ends the wait for a linked item.
-  if (prev.area === "inbox" && r.area !== "inbox") { openGroups.clear(); if (!visibleItems().some((i) => i.key === chosenKey)) chosenKey = null; }
   if (r.area === "inbox") { renderInbox(true); if (r.params.id) selectKey(r.params.id, true); }
   if (r.area === "system") { renderSystem(); if (!pushState.checked) void refreshPushState(); }
   if (r.area === "audit") showAudit();
@@ -1277,15 +1277,7 @@ async function inboxFetch(t, seq) {
 }
 function sortedItems() {
   const items = visibleItems();
-  return GROUPS.flatMap(([g]) => items.filter((i) => i.group === g).sort((a, b) => Number(b.push === true) - Number(a.push === true) || Date.parse(a.at) - Date.parse(b.at)));
-}
-// The row the person picked or a link named. Until its tool has answered it can name an item that is not listed yet.
-let chosenKey = null;
-// A long group shows its first rows. It opens, until the person leaves Inbox, when a row further down is in use.
-const openGroups = new Set();
-function shownRows(g, group, inUse) {
-  if (group.slice(INBOX_ROWS).some((i) => inUse.includes(i.key))) openGroups.add(g);
-  return openGroups.has(g) ? group : group.slice(0, INBOX_ROWS);
+  return SECTIONS.flatMap(([g]) => items.filter((i) => sectionOf(i) === g).sort((a, b) => Date.parse(a.at) - Date.parse(b.at)));
 }
 function leadText(items) {
   const n = (g) => items.filter((i) => i.group === g).length;
@@ -1294,28 +1286,20 @@ function leadText(items) {
   // Results are counted on their own: they are to read, not to decide.
   const head = d ? `${plural(d, "decision")} ${d === 1 ? "needs" : "need"} you.` : rv ? `${plural(rv, "review")} ${rv === 1 ? "waits" : "wait"} for you.` : c ? `${plural(c, "candidate")} ${c === 1 ? "waits" : "wait"} for you.` : a ? `${plural(a, "alert")}.` : `${plural(rs, "result")} to read.`;
   const rest = [d && rv ? plural(rv, "review") : "", (d || rv || c || a) && rs ? `${plural(rs, "result")} to read` : "", (d || rv) && c ? plural(c, "candidate") : "", (d || rv || c) && a ? plural(a, "alert") : ""].filter(Boolean);
-  return [head, rest.length ? `Also waiting: ${rest.join(", ")}.` : items.some((i) => i.push === true) ? "Items marked for push first, then oldest first." : "Oldest first in each group."];
+  return [head, rest.length ? `Also waiting: ${rest.join(", ")}.` : "Oldest first in each group."];
 }
 function renderInbox(force = false) {
   const view = $("view-inbox");
   const items = sortedItems();
   const failed = [...state.inbox].filter(([, e]) => e.failed).map(([t]) => toolById(t)?.title ?? t);
-  const focusRow = document.activeElement?.closest?.(".row");
-  const focusKey = focusRow?.dataset.key;
-  const listed = (key) => items.some((i) => i.key === key);
-  const source = [...state.inbox].find(([tool]) => chosenKey?.startsWith(`${tool}:`))?.[1];
-  if (source && !source.failed && !listed(chosenKey)) chosenKey = null;
-  const shown = new Map(GROUPS.map(([g]) => [g, shownRows(g, items.filter((i) => i.group === g), [chosenKey, focusKey, reasonBox?.key])]));
-  // A selection nobody made stays on its row while that row is drawn, so a key never acts on an item that just arrived.
-  if (chosenKey && listed(chosenKey)) state.selectedKey = chosenKey;
-  else if (![...shown.values()].flat().some((i) => i.key === state.selectedKey)) state.selectedKey = items[0]?.key ?? null;
   const sig = JSON.stringify([items, failed, state.selectedKey, readyTools().length, readOnly()]);
   if (!force && sig === state.inboxSig) return;
   state.inboxSig = sig;
-  const arrived = chosenKey && listed(chosenKey) && !view.querySelector(`.row[data-key="${CSS.escape(chosenKey)}"]`);
-  const moreFocus = document.activeElement?.closest?.(".group-more")?.dataset.group;
+  const focusRow = document.activeElement?.closest?.(".row");
+  const focusKey = focusRow?.dataset.key;
   const focusIndex = focusRow ? [...focusRow.querySelectorAll("button")].indexOf(document.activeElement) : -1;
   const reasonFocused = Boolean(reasonBox) && reasonBox.el.contains(document.activeElement);
+  if (!items.some((i) => i.key === state.selectedKey)) state.selectedKey = items[0]?.key ?? null;
   const [lead, sub] = leadText(items);
   const sources = readyTools().filter((t) => t.capabilities?.inbox);
   const kids = [h("h1", { class: "lead", id: "inbox-lead", text: lead }), h("p", { class: "sub", text: sub })];
@@ -1324,25 +1308,19 @@ function renderInbox(force = false) {
     kids.push(h("div", { class: "empty" }, h("strong", { text: state.tools.length ? "No registered tool sends items to the inbox yet." : "No tools are registered yet." }),
       h("span", { text: "Each tool registers itself with its setup command; System lists what was found and why anything was skipped." })));
   }
-  for (const [g, label] of GROUPS) {
-    const group = items.filter((i) => i.group === g);
+  for (const [g, label] of SECTIONS) {
+    const group = items.filter((i) => sectionOf(i) === g);
     if (!group.length) continue;
-    const rows = shown.get(g);
     kids.push(h("section", { class: "group", "aria-labelledby": `g-${g}` },
       h("h2", { id: `g-${g}` }, h("span", { text: label }), h("span", { class: "badge", text: String(group.length) }),
         g === "result" && group.some((i) => i.seen) ? h("button", { type: "button", class: "btn group-command", disabled: readOnly(), title: readOnly() ? RO_TITLE : undefined, onclick: () => markAllRead(group), text: "Mark all read" }) : null),
-      h("ul", { class: "rows" }, rows.map(rowFor)),
-      // Selecting the first hidden row draws the whole group and moves focus there.
-      rows.length < group.length ? h("button", { type: "button", class: "btn group-more", "data-group": g, onclick: () => selectKey(group[INBOX_ROWS].key), text: `Show all ${group.length}` }) : null));
+      h("ul", { class: "rows" }, group.map(rowFor))));
   }
   view.replaceChildren(...kids);
-  if (moreFocus) view.querySelector(`.group-more[data-group="${moreFocus}"]`)?.focus({ preventScroll: true });
   // Focus returns to the same control of the same row (title or verb), so background updates never move it.
   const row = focusKey && !reasonFocused ? view.querySelector(`.row[data-key="${CSS.escape(focusKey)}"]`) : null;
   if (row) (row.querySelectorAll("button")[focusIndex] ?? row.querySelector(".row-main"))?.focus({ preventScroll: true });
   if (!$("sheet-body").contains(reasonBox?.el)) placeReason(reasonFocused);
-  // A linked item that loads late gets the focus a loaded one gets, unless the person is already somewhere else.
-  if (arrived && (document.activeElement ?? document.body) === document.body) selectKey(chosenKey);
 }
 function whose(item) {
   if (item.group === "alert") return h("span", { class: "whose alert", title: "Alert" }, icon("alert"));
@@ -1378,16 +1356,13 @@ function rowFor(item) {
       type: "button", class: "row-main", "aria-current": selected ? "true" : undefined,
       "aria-keyshortcuts": "Space Enter 1 2 H", onclick: () => { selectKey(item.key); openPeek(item.key); },
       // Keys act on the focused row, so focus and selection never disagree.
-      onfocus: () => { chosenKey = item.key; if (state.selectedKey !== item.key) selectKey(item.key, false); },
+      onfocus: () => { if (state.selectedKey !== item.key) selectKey(item.key, false); },
     }, whose(item), h("span", { class: "row-text" }, h("span", { class: "row-title", text: item.title }), h("span", { class: "row-sub", text: subline(item) })), item.chip ? h("span", { class: `chip ${toneClass(item.chip.tone)}`, text: str(item.chip.text) }) : null),
     h("div", { class: "row-verbs" }, verbButtons(item, 2)));
 }
 const toneClass = (tone) => (["ok", "warn", "err"].includes(tone) ? tone : "");
 function selectKey(key, focus = true) {
-  state.selectedKey = chosenKey = key;
-  state.inboxSig = ""; // The marks change here without a draw, so the next render must not take the last one as current.
-  // A row past the group limit is not drawn until its item is selected.
-  if (state.route.area === "inbox" && !$("view-inbox").querySelector(`.row[data-key="${CSS.escape(key)}"]`) && visibleItems().some((i) => i.key === key)) renderInbox(true);
+  state.selectedKey = key;
   for (const row of document.querySelectorAll("#view-inbox .row")) {
     const on = row.dataset.key === key;
     row.classList.toggle("selected", on);
@@ -1405,8 +1380,6 @@ function moveSelection(step) {
 }
 const selectedItem = () => sortedItems().find((i) => i.key === state.selectedKey);
 async function runVerb(item, verb, reason, extra = {}) {
-  // Acting on the selected row picks it. Acting on another row picks nothing, and ends the wait for a linked item.
-  chosenKey = [item.key, chosenKey].includes(state.selectedKey) ? state.selectedKey : null;
   if (verb.form) { openAnswer(item, verb); return; }
   if ((verb.reason === "required" || verb.reason === "optional") && reason === undefined) { askReason(item, verb); return; }
   const list = sortedItems();
@@ -1669,7 +1642,6 @@ function snooze(item) {
   const sn = snoozes();
   sn[item.key] = { at: item.at, until: Date.now() + SNOOZE_MS };
   store("acon.snooze", sn);
-  chosenKey = null;
   moveSelection(1);
   renderInbox(true);
   renderRail();
@@ -1704,7 +1676,6 @@ function closeSheet() {
   sheetReturn = null;
 }
 function openPeek(key) {
-  chosenKey = key;
   state.peekKey = `item:${key}`;
   renderPeek();
 }
