@@ -1235,12 +1235,10 @@ let restoringFocus = false;
 /** The awaited key when it is listed now, and null otherwise. Ends a wait that can no longer be met. */
 function arrivedLink(items) {
   if (!awaited) return null;
-  const { key, seq, until } = awaited;
+  const { key, until } = awaited;
   if (Date.now() > until) { awaited = null; return null; }
   const listed = items.some((i) => i.key === key);
-  const tool = readyTools().find((t) => t.capabilities?.inbox && key.startsWith(`${t.tool}:`))?.tool;
-  const answered = (inboxApplied.get(tool) ?? 0) > seq && !state.inbox.get(tool)?.failed;
-  if (listed || !tool || answered) awaited = null;
+  if (listed || !readyTools().some((t) => t.capabilities?.inbox && key.startsWith(`${t.tool}:`))) awaited = null;
   return listed ? key : null;
 }
 function adaptivePollMs(pollMs, duration = 0) {
@@ -1295,6 +1293,8 @@ async function inboxFetch(t, seq) {
   }
   // A fast tool becomes usable without waiting for the slowest provider; known replies write nothing.
   const current = state.inbox.get(t.tool);
+  // A good answer asked for after the link that lacks its item ends the wait here, because it may cause no render.
+  if (awaited?.key.startsWith(`${t.tool}:`) && seq > awaited.seq && !current.failed && !visibleItems().some((i) => i.key === awaited.key)) awaited = null;
   if (!previous || previous.failed !== current.failed || JSON.stringify(previous.items) !== JSON.stringify(current.items)) renderInboxSources();
 }
 function sortedItems() {
@@ -1383,7 +1383,7 @@ function rowFor(item) {
       type: "button", class: "row-main", "aria-current": selected ? "true" : undefined,
       "aria-keyshortcuts": "Space Enter 1 2 H", onclick: () => { selectKey(item.key); openPeek(item.key); },
       // Keys act on the focused row, so focus and selection never disagree.
-      onfocus: () => { if (state.selectedKey !== item.key) { if (!restoringFocus) awaited = null; selectKey(item.key, false); } },
+      onfocus: () => { if (state.selectedKey !== item.key) selectKey(item.key, false); },
     }, whose(item), h("span", { class: "row-text" }, h("span", { class: "row-title", text: item.title }), h("span", { class: "row-sub", text: subline(item) })), item.chip ? h("span", { class: `chip ${toneClass(item.chip.tone)}`, text: str(item.chip.text) }) : null),
     h("div", { class: "row-verbs" }, verbButtons(item, 2)));
 }
@@ -2384,6 +2384,7 @@ async function popOutMini() {
       doc.title = "acon Mini";
       doc.head.append(h("meta", { name: "color-scheme", content: "light dark" }), h("link", { rel: "stylesheet", href: `${location.origin}/shell.css` }));
       doc.body.classList.add("pip");
+      endWaitOnInput(doc);
       syncPipTheme();
       doc.body.append(miniView, toastsEl);
       miniView.hidden = false;
@@ -2751,10 +2752,18 @@ $("mini-open").addEventListener("click", popOutMini);
 $("pet").addEventListener("click", openOldestNeed);
 $("palette-key").textContent = isMac ? "⌘K" : "Ctrl K";
 window.addEventListener("hashchange", route);
-// #223: any input ends the wait for a linked item. Capture runs this before the handler that may open the next link.
-for (const type of ["pointerdown", "wheel", "click", "keydown"]) {
-  document.addEventListener(type, (e) => { if (!e.repeat && !["Shift", "Control", "Alt", "Meta"].includes(e.key)) awaited = null; }, { capture: true, passive: true });
+// #223: any input ends the wait for a linked item, and so does focus that the shell did not restore, on another row.
+// Capture runs this before the handler that may open the next link or select the row.
+function endWaitOnInput(doc) {
+  for (const type of ["pointerdown", "wheel", "click", "keydown"]) {
+    doc.addEventListener(type, (e) => { if (!["Shift", "Control", "Alt", "Meta"].includes(e.key)) awaited = null; }, { capture: true, passive: true });
+  }
+  doc.addEventListener("focus", (e) => {
+    const key = e.target?.closest?.(".row")?.dataset.key;
+    if (key && key !== state.selectedKey && !restoringFocus) awaited = null;
+  }, true);
 }
+endWaitOnInput(document);
 
 // ---------- loop ----------
 function tick() {

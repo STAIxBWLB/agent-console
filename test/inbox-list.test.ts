@@ -19,14 +19,16 @@ const tick = async () => { for (let i = 0; i < 12; i++) await Promise.resolve();
 function harness(loaded: any[], tools = ["demo"]) {
   const all = (el: El): El[] => [el, ...el.kids.flatMap(all)];
   const body = { closest: () => null }, listeners: Record<string, ((e: object) => void)[]> = {}, asked: { tool: string; give: (answer: Answer) => Promise<void> }[] = [];
-  const document: any = { activeElement: body, querySelectorAll: () => rowEls().map(node), addEventListener: (type: string, run: (e: object) => void) => { (listeners[type] ??= []).push(run); } };
+  const document: any = { activeElement: body, querySelectorAll: () => rowEls().map(node), addEventListener: (type: string, run: (e: object) => void, options: any) => { if (options === true || options?.capture) (listeners[type] ??= []).push(run); } };
   let drawn: El[] = [], snoozed: Record<string, object> = {}, next: any = { area: "inbox", params: {} }, now = Date.now(), ready = tools, scrolled = 0, actionDone: Promise<void> | undefined;
+  // Only capture listeners are kept: they must run before the handler that opens the next link.
+  const input = (type: string, event: object = {}) => { for (const run of listeners[type] ?? []) run(event); };
   const made = new Map<El, any>(), focusLog: string[] = [];
   const node = (el: El): any => {
     if (made.has(el)) return made.get(el);
     const main = all(el).find((e) => e.props.class === "row-main")!;
     const button: any = { toggleAttribute: (name: string, on: boolean) => { main.props[name] = on ? "true" : undefined; }, closest: () => row,
-      focus: () => { if (document.activeElement === button) return; document.activeElement = button; focusLog.push(row.dataset.key); main.props.onfocus(); } };
+      focus: () => { if (document.activeElement === button) return; document.activeElement = button; focusLog.push(row.dataset.key); input("focus", { target: button }); main.props.onfocus(); } };
     const row = { el, dataset: { key: el.props["data-key"] }, classList: { toggle: (_: string, on: boolean) => { el.props.class = on ? "row selected" : "row"; } }, scrollIntoView() { scrolled++; }, querySelector: () => button, querySelectorAll: () => [button] };
     made.set(el, row); return row;
   };
@@ -42,7 +44,8 @@ function harness(loaded: any[], tools = ["demo"]) {
     ${whole("function snooze(")}
     ${whole("async function runVerb(")}
     ${whole("function route(")}
-    ${whole("for (const type of [\"pointerdown\"")}
+    ${whole("function endWaitOnInput(")}
+    ${source.includes("endWaitOnInput(document)") ? "endWaitOnInput(document);" : ""}
     ({ runVerb, route, renderInbox, pollInbox, sortedItems, moveSelection, selectKey, snooze })`, {
     state, Date: class extends Date { static override now() { return now; } }, CSS: { escape: (value: string) => value }, SNOOZE_MS: 3600000, INBOX_MS: 5000, toast() {}, renderRail() {}, openPeek(key: string) { state.peekKey = `item:${key}`; },
     store: (_key: string, value?: Record<string, object>) => value ? (snoozed = { ...value }) : { ...snoozed },
@@ -72,9 +75,9 @@ function harness(loaded: any[], tools = ["demo"]) {
     poll: async () => { for (const entry of state.inbox.values()) entry.next = 0; void api.pollInbox(false); await tick(); },
     answer: async (tool: string, answer: Answer) => { const at = asked.findIndex((a) => a.tool === tool); await asked.splice(at, 1)[0]!.give(answer); },
     waiting: (tool: string) => asked.some((a) => a.tool === tool),
-    input: (type: string, event: object = {}) => { for (const run of listeners[type] ?? []) run(event); },
-    /** A verb button has the focus, which does not select its row. */
-    focusVerb: (key: string) => { document.activeElement = { closest: () => find(key) }; }, focusLog,
+    input,
+    /** A verb button gets the focus, which does not select its row. */
+    focusVerb: (key: string) => { const button = { closest: () => find(key) }; document.activeElement = button; input("focus", { target: button }); }, focusLog,
     focusRow: (key: string) => find(key)!.querySelector().focus(), later: (ms: number) => { now += ms; }, setReady: (value: string[]) => { ready = value; },
     holdAction: () => { let done!: () => void; actionDone = new Promise((resolve) => { done = resolve; }); return done; },
     marked: () => rowEls().filter((el) => el.props.class === "row selected" && el.props.class).map(keyOf),
@@ -154,15 +157,17 @@ test("Back to a link with another row focused still reaches the item; restored f
   h.focusRow("fast:early"); h.state.peekKey = "item:fast:early";
   h.link("slow:target");
   expect(h.focused()).toBe("fast:early");
-  h.input("keydown", { key: "Shift" }); h.focusRow("fast:early"); h.api.renderInbox(true); h.api.renderInbox(true);
+  // A window that regains focus fires the event again on the selected row.
+  h.input("keydown", { key: "Shift" }); h.input("focus", { target: { closest: () => ({ dataset: { key: "fast:early" } }) } }); h.api.renderInbox(true); h.api.renderInbox(true);
   await h.answer("slow", "fail"); await h.poll(); await h.answer("fast", early); await h.answer("slow", target);
   expect([h.state.selectedKey, h.focused(), h.state.peekKey]).toEqual(["slow:target", "slow:target", "item:slow:target"]);
 });
 
 test("focus the shell restores to another row keeps the wait, and arrival focuses only the linked row", async () => {
-  const h = await waitingLink();
+  const h = harness([], ["fast", "slow"]);
+  h.go({ area: "inbox", params: {} }); await h.poll(); await h.answer("fast", early);
   // The focused verb button is gone after the redraw, so the shell falls back to the row, which selects it.
-  h.focusVerb("fast:early"); h.api.renderInbox(true);
+  h.focusVerb("fast:early"); h.link("slow:target");
   expect([h.focused(), h.state.selectedKey]).toEqual(["fast:early", "fast:early"]); expect(coherent(h)).toBe(true);
   h.focusLog.length = 0; await h.answer("slow", target);
   expect(h.focusLog).toEqual(["slow:target"]);
@@ -172,13 +177,14 @@ test("any input, a focus move or leaving Inbox ends the wait, and a redraw does 
   const away = { area: "system", params: {} }, here = { area: "inbox", params: {} };
   const ends: [string, (h: H) => void][] = [
     ...["pointerdown", "wheel", "click"].map((type): [string, (h: H) => void] => [type, (h) => h.input(type)]),
-    ["key", (h) => h.input("keydown", { key: "j" })], ["focus on another row", (h) => h.focusRow("fast:early")], ["leave and return", (h) => { h.go(away); h.go(here); }],
+    ["key", (h) => h.input("keydown", { key: "j" })], ["focus on another row", (h) => h.focusRow("fast:early")], ["focus on a button of another row", (h) => h.focusVerb("fast:early")], ["leave and return", (h) => { h.go(away); h.go(here); }],
     ["tool removed", (h) => { h.setReady(["fast"]); h.api.renderInbox(); h.setReady(["fast", "slow"]); }], ["one minute", (h) => h.later(60001)],
   ];
   for (const [name, end] of ends) {
     const h = await waitingLink(); end(h);
-    const kept = h.state.selectedKey, focus = h.focused(), scrolled = h.scrolled();
     h.go({ area: "inbox", params: { id: "slow:target" } }, false);
+    const kept = h.state.selectedKey, focus = h.focused(), scrolled = h.scrolled();
+    expect([name, kept]).not.toEqual([name, "slow:target"]);
     await h.answer("slow", target);
     expect([name, h.state.selectedKey, h.focused(), h.scrolled()]).toEqual([name, kept, focus, scrolled]); expect(coherent(h)).toBe(true);
     // Opening the same link again selects it.
@@ -202,6 +208,28 @@ test("only a good answer asked for after the link ends the wait without the item
     if (then === "same") { await h.poll(); await h.answer("fast", early); await h.answer("slow", target); }
     expect(h.state.selectedKey).toBe(then === "same" ? "fast:other" : "slow:target");
   }
+});
+
+test("a good answer without the item ends the wait even while another tool has not answered", async () => {
+  for (const good of [[], "same"] as Answer[]) for (const then of ["good", "failed"]) {
+    const h = harness([], ["fast", "slow", "hang"]);
+    await h.poll(); await h.answer("fast", early); await h.answer("slow", []);
+    h.link("slow:target"); await h.poll(); await h.answer("slow", good);
+    if (then === "failed") { await h.poll(); await h.answer("slow", "fail"); }
+    await h.poll(); await h.answer("slow", target);
+    expect([then, h.waiting("hang"), h.keys().includes("slow:target"), h.state.selectedKey]).toEqual([then, true, true, "fast:other"]);
+  }
+});
+
+test("a link to a loaded item keeps its row focused when it is opened from another area", () => {
+  const h = harness(list);
+  h.go({ area: "system", params: {} }); expect(h.focused()).toBe(null);
+  h.link("demo:s1"); expect([h.state.selectedKey, h.focused()]).toEqual(["demo:s1", "demo:s1"]);
+});
+
+test("input in the Mini window counts, and a reconnect is a redraw, not a new link", () => {
+  expect(between('doc.title = "acon Mini"', "renderMini(true)")).toContain("endWaitOnInput(doc);");
+  expect(between("const reconnect = async", "};")).toContain("route(false);");
 });
 
 test("a refused answer keeps the last good items and says so", async () => {
