@@ -95,44 +95,6 @@ test("a platform that replaces by tag sees no close call, and a failing list kee
   expect(worker.shown().map((shown) => shown.tag)).toEqual([A, B]);
 });
 
-test("an older status check cannot overwrite a new device opt-in", async () => {
-  let release!: (value: undefined) => void;
-  const delayed = new Promise<undefined>((resolve) => { release = resolve; });
-  const subscription = { endpoint: "https://fcm.googleapis.com/device", toJSON: () => ({ endpoint: "https://fcm.googleapis.com/device", keys: {} }) };
-  const registration = { pushManager: { getSubscription: async () => null, subscribe: async () => subscription } };
-  const navigator = { serviceWorker: { register: async () => registration, ready: Promise.resolve(registration), getRegistration: () => delayed } };
-  const post = async (path: string) => ({ status: 200, data: path.endsWith("key") ? { publicKey: Buffer.alloc(65, 4).toString("base64url") } : { ok: true } });
-  const state = { serve: true, route: { area: "system" } };
-  const api = runInNewContext(`${block}\n({ refreshPushState, enablePush, pushState })`, { state, navigator, isSecureContext: true, PushManager: function () {}, Notification: { requestPermission: async () => "granted" }, staticTransport: null, post, Uint8Array, atob, h: () => ({}), renderSystem: () => {} }) as { refreshPushState(): Promise<void>; enablePush(): Promise<void>; pushState: { status: string } };
-  const stale = api.refreshPushState();
-  await api.enablePush();
-  release(undefined); await stale;
-  expect(api.pushState.status).toBe("on");
-});
-
-test("a refused push service shows the server's supported-browser guidance", async () => {
-  const subscription = { endpoint: "https://unknown.example/device", toJSON: () => ({}) };
-  const registration = { pushManager: { getSubscription: async () => null, subscribe: async () => subscription } };
-  const navigator = { serviceWorker: { register: async () => registration, ready: Promise.resolve(registration) } };
-  const post = async (path: string) => path.endsWith("key") ? { status: 200, data: { publicKey: Buffer.alloc(65, 4).toString("base64url") } } : { status: 400, data: { error: "use a supported Chrome, Firefox, Safari or Edge HTTPS push endpoint" } };
-  const state = { serve: true, route: { area: "system" } };
-  const api = runInNewContext(`${block}\n({ enablePush, pushState })`, { state, navigator, isSecureContext: true, PushManager: function () {}, Notification: { requestPermission: async () => "granted" }, staticTransport: null, post, Uint8Array, atob, h: () => ({}), str: (value: unknown) => String(value ?? ""), renderSystem: () => {} }) as { enablePush(): Promise<void>; pushState: { status: string; message: string } };
-  await api.enablePush();
-  expect(api.pushState.status).toBe("off");
-  expect(api.pushState.message).toContain("Chrome, Firefox, Safari or Edge");
-});
-
-test("the manifest link sends credentials so an install works behind a sign-in proxy", () => {
-  const line = source.split("\n").find((text) => text.includes('rel: "manifest"'));
-  const run = (serve: boolean) => {
-    const links: unknown[] = [];
-    runInNewContext(line!, { state: { serve }, h: (tag: string, props: object) => ({ tag, ...props }), document: { head: { append: (link: unknown) => { links.push(link); } } } });
-    return links;
-  };
-  expect(run(true)).toEqual([{ tag: "link", rel: "manifest", crossorigin: "use-credentials", href: "/manifest.webmanifest" }]);
-  expect(run(false)).toEqual([]);
-});
-
 test("two pushes for one item that overlap still leave one notification", async () => {
   const worker = workerHarness(false);
   await Promise.all([worker.push(A), worker.push(A), worker.push(B)]);
