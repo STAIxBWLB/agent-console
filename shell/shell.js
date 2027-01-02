@@ -1385,6 +1385,7 @@ function rowFor(item) {
 const toneClass = (tone) => (["ok", "warn", "err"].includes(tone) ? tone : "");
 function selectKey(key, focus = true) {
   state.selectedKey = chosenKey = key;
+  state.inboxSig = ""; // The marks change here without a draw, so the next render must not take the last one as current.
   // A row past the group limit is not drawn until its item is selected.
   if (state.route.area === "inbox" && !$("view-inbox").querySelector(`.row[data-key="${CSS.escape(key)}"]`) && visibleItems().some((i) => i.key === key)) renderInbox(true);
   for (const row of document.querySelectorAll("#view-inbox .row")) {

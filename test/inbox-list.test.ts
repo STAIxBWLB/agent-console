@@ -22,7 +22,7 @@ function harness(answers: Record<string, () => Promise<any[]>>) {
   const document: any = { activeElement: null, body: {}, querySelectorAll: () => rows().map(node) };
   const all = (el: El): El[] => [el, ...el.kids.flatMap(all)];
   let drawn: El[] = [], next: any = { area: "inbox", params: {} };
-  const node = (el: El) => ({ dataset: { key: el.props["data-key"] }, classList: { toggle() {} }, scrollIntoView() {},
+  const node = (el: El) => ({ dataset: { key: el.props["data-key"] }, classList: { toggle: (_: string, on: boolean) => { el.props.class = on ? "row selected" : "row"; } }, scrollIntoView() {},
     querySelector: () => control(el), querySelectorAll: () => [control(el), control(el)] });
   const control = (el: El) => ({ toggleAttribute() {}, focus: () => { focused.push(el.props["data-key"]); } });
   const rows = () => drawn.flatMap(all).filter((el) => /^row( |$)/.test(String(el.props.class ?? "")));
@@ -48,6 +48,7 @@ function harness(answers: Record<string, () => Promise<any[]>>) {
   });
   const focusVerb = (key: string) => { const row = { dataset: { key }, querySelectorAll: () => [null, document.activeElement] }; document.activeElement = { closest: (q: string) => q === ".row" ? row : null }; };
   return { api, state, focused, focusVerb, go: (value: object) => { next = value; api.route(); }, keys: () => rows().map((el) => el.props["data-key"]),
+    marked: () => rows().filter((el) => el.props.class === "row selected").map((el) => el.props["data-key"]),
     badges: () => drawn.flatMap(all).filter((el) => el.props.class === "badge").map((el) => el.props.text), more: () => drawn.flatMap(all).filter((el) => String(el.props.class).includes("group-more")) };
 }
 const reviews = Array.from({ length: 50 }, (_, i) => item(`r${i}`, "review", i));
@@ -191,7 +192,7 @@ test("a row with keyboard focus on a verb stays drawn when an earlier item arriv
 
 test("rows in use stay drawn, and nothing else opens a group, through every pair of events", async () => {
   const list = () => [...reviews.slice(0, 30), item("alarm", "alert", 99), item("cand", "candidate", 99)];
-  const starts = ["default", "picked", "focused verb", "reason box"], events = ["earlier rows", "item gone", "tool fails", "tool recovers", "leave and return", "verb on another row", "snooze selected", "next"];
+  const starts = ["default", "picked", "focused verb", "reason box"], events = ["earlier rows", "item gone", "tool fails", "tool recovers", "leave and return", "verb on another row", "snooze selected", "next", "link to a handled item"];
   for (const start of starts) for (const first of events) for (const second of events) {
     let answer: any[] | null = list(), last = answer, n = 0;
     const h = harness({ demo: async () => answer ?? ["fail"] });
@@ -211,15 +212,17 @@ test("rows in use stay drawn, and nothing else opens a group, through every pair
       if (event === "verb on another row") void h.api.runVerb(h.api.sortedItems().find((i: any) => i.id === "cand"), { id: "ok" });
       if (event === "snooze selected") { const i = h.api.sortedItems().find((x: any) => x.key === selected); h.api.snooze(i); picked = h.state.selectedKey; }
       if (event === "next") { h.api.moveSelection(1); picked = h.state.selectedKey; }
+      if (event === "link to a handled item") { h.go({ area: "inbox", params: { id: "demo:handled" } }); picked = ""; }
       await h.api.pollInbox();
       const keys = h.keys(), all = h.api.sortedItems().map((i: any) => i.key), review = h.api.sortedItems().filter((i: any) => i.group === "review").map((i: any) => i.key);
       const used = [picked, focus, reason].filter((key) => all.includes(key));
       if (used.some((key) => review.indexOf(key) >= 20)) opened = true;
       expect([label, used.filter((key) => !keys.includes(key))]).toEqual([label, []]);
       expect([label, keys.filter((key) => review.includes(key)).length]).toEqual([label, opened ? review.length : Math.min(20, review.length)]);
-      expect([label, keys.includes(h.state.selectedKey)]).toEqual([label, true]);
+      // Keys act on the selected row, so it is always the one marked row.
+      expect([label, h.marked()]).toEqual([label, [h.state.selectedKey]]);
       if (picked && all.includes(picked)) expect([label, h.state.selectedKey]).toEqual([label, picked]);
-      else if (event !== "item gone" && keys.includes(selected)) expect([label, h.state.selectedKey]).toEqual([label, selected]);
+      else if (!["item gone", "link to a handled item"].includes(event) && keys.includes(selected)) expect([label, h.state.selectedKey]).toEqual([label, selected]);
       if (picked && !all.includes(picked)) picked = "";
     }
   }
