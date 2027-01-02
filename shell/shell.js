@@ -1094,6 +1094,7 @@ function route(opened = true) {
   renderCrumbs();
   renderTabs();
   if (opened) {
+    untouched = true;
     awaited = r.area === "inbox" && r.params.id ? { key: r.params.id, seq: inboxSeq, until: Date.now() + LINK_MS } : null;
     if (awaited) linksOpened += 1;
   }
@@ -1232,14 +1233,16 @@ const LINK_MS = 60000;
 let awaited = null;
 let linksOpened = 0;
 let restoringFocus = false;
+let untouched = true; // no input since the page loaded or an address was opened
+const linkToolReady = () => readyTools().some((t) => t.capabilities?.inbox && awaited?.key.startsWith(`${t.tool}:`));
 /** The awaited key when it is listed now, and null otherwise. Ends a wait that can no longer be met. */
 function arrivedLink(items) {
   if (!awaited) return null;
-  const { key, until } = awaited;
-  if (Date.now() > until) { awaited = null; return null; }
-  const listed = items.some((i) => i.key === key);
-  if (listed || !readyTools().some((t) => t.capabilities?.inbox && key.startsWith(`${t.tool}:`))) awaited = null;
-  return listed ? key : null;
+  if (Date.now() >= awaited.until || !linkToolReady()) { awaited = null; return null; }
+  const { key } = awaited;
+  if (!items.some((i) => i.key === key)) return null;
+  awaited = null;
+  return key;
 }
 function adaptivePollMs(pollMs, duration = 0) {
   return Math.min(60000, Math.max(2000, pollMs ?? 5000, Math.max(0, duration) * 3));
@@ -1345,8 +1348,8 @@ function renderInbox(force = false) {
   const row = focusKey && !reasonFocused && !linked ? view.querySelector(`.row[data-key="${CSS.escape(focusKey)}"]`) : null;
   restoringFocus = true;
   if (row) (row.querySelectorAll("button")[focusIndex] ?? row.querySelector(".row-main"))?.focus({ preventScroll: true });
+  if (!$("sheet-body").contains(reasonBox?.el)) placeReason(reasonFocused && !linked);
   restoringFocus = false;
-  if (!$("sheet-body").contains(reasonBox?.el)) placeReason(reasonFocused);
   if (linked) selectKey(linked);
 }
 function whose(item) {
@@ -1389,11 +1392,13 @@ function rowFor(item) {
 }
 const toneClass = (tone) => (["ok", "warn", "err"].includes(tone) ? tone : "");
 function selectKey(key, focus = true) {
+  if (key !== state.selectedKey) state.inboxSig = ""; // the marks below are newer than the last render
   state.selectedKey = key;
   for (const row of document.querySelectorAll("#view-inbox .row")) {
     const on = row.dataset.key === key;
     row.classList.toggle("selected", on);
-    row.querySelector(".row-main")?.toggleAttribute("aria-current", on);
+    const main = row.querySelector(".row-main");
+    if (on) main?.setAttribute("aria-current", "true"); else main?.removeAttribute("aria-current");
     if (on && focus) { row.querySelector(".row-main").focus({ preventScroll: false }); row.scrollIntoView({ block: "nearest" }); }
   }
   if (state.peekKey?.startsWith("item:") && state.peekKey !== `item:${key}`) openPeek(key);
@@ -1411,13 +1416,14 @@ async function runVerb(item, verb, reason, extra = {}) {
   if ((verb.reason === "required" || verb.reason === "optional") && reason === undefined) { askReason(item, verb); return; }
   const list = sortedItems();
   const i = list.findIndex((x) => x.key === item.key);
-  const next = list[i + 1] ?? list[i - 1];
   const links = linksOpened;
   const result = await runAction(item.tool, { action: verb.id, id: item.id, ...(reason ? { reason } : {}) }, { label: verb.label, inbox: false, ...extra });
   if (!result?.ok) return;
   await pollInbox();
   // Triage flow: the next item takes the handled one's place, in the list and in the peek, unless a link was opened since.
-  if (next && links === linksOpened && !sortedItems().some((x) => x.key === item.key)) {
+  const listed = new Set(sortedItems().map((x) => x.key));
+  const next = [...list.slice(i + 1), ...list.slice(0, Math.max(0, i)).reverse()].find((x) => listed.has(x.key));
+  if (next && links === linksOpened && !listed.has(item.key)) {
     const peeking = state.peekKey === `item:${item.key}`;
     selectKey(next.key);
     if (peeking) openPeek(next.key);
@@ -1598,8 +1604,9 @@ async function submitAnswer(item, verb, answers) {
   if (result?.ok) {
     drafts.delete(draftKey);
     const list = sortedItems();
-    const next = list[list.findIndex((x) => x.key === item.key) + 1];
+    const after = list.slice(list.findIndex((x) => x.key === item.key) + 1);
     await pollInbox();
+    const next = after.find((x) => sortedItems().some((y) => y.key === x.key));
     // Advance only if the peek still shows this item: the person may have closed it or moved on while it was sent.
     if (next && state.peekKey === `item:${item.key}` && !sortedItems().some((x) => x.key === item.key)) { selectKey(next.key); openPeek(next.key); }
     return;
@@ -2333,7 +2340,13 @@ function consoleWindow() {
 }
 function openInConsole(item) {
   const other = consoleWindow();
-  if (other) { other.location.hash = hashFor("inbox", undefined, item ? { id: item.key } : undefined); other.focus(); return; }
+  if (other) {
+    const next = hashFor("inbox", undefined, item ? { id: item.key } : undefined);
+    // The same address again fires no hashchange, and opening an item twice must select it twice.
+    if (other.location.hash === next) other.dispatchEvent(new Event("hashchange")); else other.location.hash = next;
+    other.focus();
+    return;
+  }
   if (item) { navigate("inbox"); selectKey(item.key); openPeek(item.key); } else navigate("inbox");
   window.focus();
 }
@@ -2647,6 +2660,7 @@ async function loadTools() {
     const kept = state.tools.find((o) => o.tool === t.tool && o.ref === pinnedRefs.get(t.tool));
     return kept ? { ...kept, update: str(t.version) } : t;
   });
+  if (!linkToolReady()) awaited = null;
   state.node = r.data.node ?? null;
   state.readOnly = r.data.readOnly === true;
   state.audit = r.data.audit === true;
@@ -2754,9 +2768,16 @@ $("palette-key").textContent = isMac ? "⌘K" : "Ctrl K";
 window.addEventListener("hashchange", route);
 // #223: any input ends the wait for a linked item, and so does focus that the shell did not restore, on another row.
 // Capture runs this before the handler that may open the next link or select the row.
+const MODIFIERS = new Set(["Alt", "AltGraph", "CapsLock", "Control", "Fn", "FnLock", "Hyper", "Meta", "NumLock", "ScrollLock", "Shift", "Super", "Symbol", "SymbolLock"]);
+function inputSeen() { awaited = null; untouched = false; }
 function endWaitOnInput(doc) {
   for (const type of ["pointerdown", "wheel", "click", "keydown"]) {
-    doc.addEventListener(type, (e) => { if (!["Shift", "Control", "Alt", "Meta"].includes(e.key)) awaited = null; }, { capture: true, passive: true });
+    doc.addEventListener(type, (e) => {
+      if (MODIFIERS.has(e.key)) return;
+      inputSeen();
+      // The Mini popup is its own copy of the shell, so it tells the console it belongs to.
+      if (state.route.area === "mini") consoleWindow()?.dispatchEvent(new Event("acon-input"));
+    }, { capture: true, passive: true });
   }
   doc.addEventListener("focus", (e) => {
     const key = e.target?.closest?.(".row")?.dataset.key;
@@ -2764,6 +2785,7 @@ function endWaitOnInput(doc) {
   }, true);
 }
 endWaitOnInput(document);
+window.addEventListener("acon-input", inputSeen);
 
 // ---------- loop ----------
 function tick() {
@@ -2817,7 +2839,7 @@ async function boot() {
     state.serve = true;
     await loadTools();
     if (!readyTools().length && !["audit", "fleet"].includes(parseRoute().area)) location.hash = hashFor("system");
-    route();
+    route(untouched); // input while the tools loaded has already ended the wait
     state.nextTools = Date.now() + TOOLS_MS;
     state.nextInbox = Date.now() + 1000;
     setInterval(tick, 1000);
@@ -2839,7 +2861,7 @@ async function boot() {
   }
   if (!(await loadTools())) { if (!state.ended) endSession("The console could not start."); return; }
   state.nextTools = Date.now() + TOOLS_MS;
-  route();
+  route(untouched); // input while the tools loaded has already ended the wait
   state.nextInbox = Date.now() + 1000;
   setInterval(tick, 1000);
   try { await pollInbox(); } catch (error) { clientError("acon", "inbox", error); }

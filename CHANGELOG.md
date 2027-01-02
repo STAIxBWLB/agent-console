@@ -4,8 +4,11 @@
 
 ### Fixed
 
-- A link to an Inbox item selects it when its tool answers after the others, on first load, on reload and after Back (#223). Any click, key press, scroll or focus move ends the wait, so a late item never moves the page under someone who has started to read. An answer with `ok: false` now counts as failed even when it carries `items`.
-- An action that finishes after an item link was opened no longer moves the selection away from that item (#223).
+- A link to an Inbox item selects it when its tool answers after the others, on first load, on reload and after Back (#223). A click, a pointer press, a wheel move, a key other than a modifier, or focus moving to another row ends the wait, so a late item does not move the page under someone who has started to read. So do a good answer without the item, a tool that is no longer ready, and one minute.
+- An Inbox answer with `ok: false` counts as failed even when it carries `items`; the last good items stay (#223).
+- An action that finishes late no longer moves the selection away from an item link opened since, or to an item that was snoozed or handled meanwhile (#223).
+- Opening the same item twice from the Mini popup selects it both times (#223).
+- The selected Inbox row is exposed as current to assistive technology as soon as the selection moves (#223).
 
 ## [0.4.7] - 2027-01-02
 

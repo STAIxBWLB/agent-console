@@ -20,16 +20,17 @@ function harness(loaded: any[], tools = ["demo"]) {
   const all = (el: El): El[] => [el, ...el.kids.flatMap(all)];
   const body = { closest: () => null }, listeners: Record<string, ((e: object) => void)[]> = {}, asked: { tool: string; give: (answer: Answer) => Promise<void> }[] = [];
   const document: any = { activeElement: body, querySelectorAll: () => rowEls().map(node), addEventListener: (type: string, run: (e: object) => void, options: any) => { if (options === true || options?.capture) (listeners[type] ??= []).push(run); } };
-  let drawn: El[] = [], snoozed: Record<string, object> = {}, next: any = { area: "inbox", params: {} }, now = Date.now(), ready = tools, scrolled = 0, actionDone: Promise<void> | undefined;
+  let drawn: El[] = [], snoozed: Record<string, object> = {}, next: any = { area: "inbox", params: {} }, now = Date.now(), ready = tools, scrolled = 0, opener: object | null = null, actionDone: Promise<void> | undefined;
   // Only capture listeners are kept: they must run before the handler that opens the next link.
   const input = (type: string, event: object = {}) => { for (const run of listeners[type] ?? []) run(event); };
   const made = new Map<El, any>(), focusLog: string[] = [];
   const node = (el: El): any => {
     if (made.has(el)) return made.get(el);
     const main = all(el).find((e) => e.props.class === "row-main")!;
-    const button: any = { toggleAttribute: (name: string, on: boolean) => { main.props[name] = on ? "true" : undefined; }, closest: () => row,
+    const button: any = { toggleAttribute: (name: string, on: boolean) => { main.props[name] = on ? main.props[name] ?? "" : undefined; },
+      setAttribute: (name: string, value: string) => { main.props[name] = value; }, removeAttribute: (name: string) => { main.props[name] = undefined; }, closest: () => row,
       focus: () => { if (document.activeElement === button) return; document.activeElement = button; focusLog.push(row.dataset.key); input("focus", { target: button }); main.props.onfocus(); } };
-    const row = { el, dataset: { key: el.props["data-key"] }, classList: { toggle: (_: string, on: boolean) => { el.props.class = on ? "row selected" : "row"; } }, scrollIntoView() { scrolled++; }, querySelector: () => button, querySelectorAll: () => [button] };
+    const row = { el, dataset: { key: el.props["data-key"] }, classList: { toggle: (_: string, on: boolean) => { el.props.class = on ? "row selected" : "row"; } }, append() {}, scrollIntoView() { scrolled++; }, querySelector: () => button, querySelectorAll: () => [button] };
     made.set(el, row); return row;
   };
   const rowEls = () => drawn.flatMap(all).filter((e) => e.tag === "li");
@@ -44,9 +45,10 @@ function harness(loaded: any[], tools = ["demo"]) {
     ${whole("function snooze(")}
     ${whole("async function runVerb(")}
     ${whole("function route(")}
-    ${whole("function endWaitOnInput(")}
-    ${source.includes("endWaitOnInput(document)") ? "endWaitOnInput(document);" : ""}
-    ({ runVerb, route, renderInbox, pollInbox, sortedItems, moveSelection, selectKey, snooze })`, {
+    ${whole("function placeReason(")}
+    ${whole("function closeReason(")}
+    ${source.includes("const MODIFIERS =") ? between("const MODIFIERS =", "endWaitOnInput(document);") + "endWaitOnInput(document);" : "let untouched = true;"}
+    ({ runVerb, route, renderInbox, pollInbox, sortedItems, moveSelection, selectKey, snooze, untouched: () => untouched, setReason: (value) => { reasonBox = value; } })`, {
     state, Date: class extends Date { static override now() { return now; } }, CSS: { escape: (value: string) => value }, SNOOZE_MS: 3600000, INBOX_MS: 5000, toast() {}, renderRail() {}, openPeek(key: string) { state.peekKey = `item:${key}`; },
     store: (_key: string, value?: Record<string, object>) => value ? (snoozed = { ...value }) : { ...snoozed },
     str: (value: unknown) => String(value ?? ""), plural: (n: number, word: string) => `${n} ${word}${n === 1 ? "" : "s"}`,
@@ -63,7 +65,7 @@ function harness(loaded: any[], tools = ["demo"]) {
     }),
     runAction: async (_tool: string, act: { id: string }) => { handled.add(act.id); await actionDone; return { ok: true }; },
     staticTransport: null, parseRoute: () => next, pip: {}, updateReadOnly() {}, renderCrumbs() {}, renderTabs() {}, showTool() {}, hashFor: () => "", renderSystem() {}, pushState: { checked: true },
-    whose: () => null, verbButtons: () => [], subline: () => "", placeReason() {}, markAllRead() {},
+    whose: () => null, verbButtons: () => [], subline: () => "", markAllRead() {}, Event, consoleWindow: () => opener,
   });
   if (loaded.length) api.renderInbox();
   const keyOf = (el: El) => el.props["data-key"] as string;
@@ -78,6 +80,9 @@ function harness(loaded: any[], tools = ["demo"]) {
     input,
     /** A verb button gets the focus, which does not select its row. */
     focusVerb: (key: string) => { const button = { closest: () => find(key) }; document.activeElement = button; input("focus", { target: button }); }, focusLog,
+    /** The row has an open reason field with the focus. */
+    openReason: (key: string) => { const field: any = { closest: () => find(key), focus: () => { document.activeElement = field; input("focus", { target: field }); } }; api.setReason({ key, el: { contains: (x: unknown) => x === field, remove() {} }, input: field }); field.focus(); },
+    setOpener: (value: object) => { opener = value; },
     focusRow: (key: string) => find(key)!.querySelector().focus(), later: (ms: number) => { now += ms; }, setReady: (value: string[]) => { ready = value; },
     holdAction: () => { let done!: () => void; actionDone = new Promise((resolve) => { done = resolve; }); return done; },
     marked: () => rowEls().filter((el) => el.props.class === "row selected" && el.props.class).map(keyOf),
@@ -158,7 +163,8 @@ test("Back to a link with another row focused still reaches the item; restored f
   h.link("slow:target");
   expect(h.focused()).toBe("fast:early");
   // A window that regains focus fires the event again on the selected row.
-  h.input("keydown", { key: "Shift" }); h.input("focus", { target: { closest: () => ({ dataset: { key: "fast:early" } }) } }); h.api.renderInbox(true); h.api.renderInbox(true);
+  for (const key of ["Shift", "Control", "Alt", "Meta", "AltGraph", "CapsLock", "NumLock", "Fn"]) h.input("keydown", { key });
+  h.input("focus", { target: { closest: () => ({ dataset: { key: "fast:early" } }) } }); h.api.renderInbox(true); h.api.renderInbox(true);
   await h.answer("slow", "fail"); await h.poll(); await h.answer("fast", early); await h.answer("slow", target);
   expect([h.state.selectedKey, h.focused(), h.state.peekKey]).toEqual(["slow:target", "slow:target", "item:slow:target"]);
 });
@@ -173,12 +179,58 @@ test("focus the shell restores to another row keeps the wait, and arrival focuse
   expect(h.focusLog).toEqual(["slow:target"]);
 });
 
+test("a reason field the shell puts back keeps its focus and the wait, until the linked item arrives", async () => {
+  const h = harness([], ["fast", "slow"]);
+  h.go({ area: "inbox", params: {} }); await h.poll(); await h.answer("fast", early);
+  h.openReason("fast:early"); expect(h.state.selectedKey).toBe("fast:other");
+  h.link("slow:target"); h.api.renderInbox(true); expect(h.focused()).toBe("fast:early");
+  await h.answer("slow", target);
+  expect([h.state.selectedKey, h.focused()]).toEqual(["slow:target", "slow:target"]);
+});
+
+test("input while the page loads ends the wait before it starts, and an address opened later starts one", async () => {
+  const h = harness([], ["fast", "slow"]);
+  expect(h.api.untouched()).toBe(true); h.input("keydown", { key: "Shift" }); expect(h.api.untouched()).toBe(true);
+  h.input("click"); expect(h.api.untouched()).toBe(false);
+  h.go({ area: "inbox", params: { id: "slow:target" } }, h.api.untouched());
+  await h.poll(); await h.answer("fast", early); await h.answer("slow", target);
+  expect(h.state.selectedKey).toBe("fast:other");
+  h.input("click"); h.link("slow:target"); expect([h.state.selectedKey, h.api.untouched()]).toEqual(["slow:target", true]);
+  const boot = source.slice(source.indexOf("async function boot()"));
+  expect(boot.match(/\broute\([^)]*\);/g)).toEqual(["route(untouched);", "route(untouched);"]);
+});
+
+test("triage passes over an item that was snoozed while the action ran, and keeps one marked row", async () => {
+  const h = harness([item("a", "review", 1), item("b", "review", 2), item("c", "review", 3)]);
+  const done = h.holdAction(), [a, b] = h.api.sortedItems(), acting = h.api.runVerb(a, { id: "ok" });
+  h.api.moveSelection(1); h.api.snooze(b); done(); await acting;
+  expect(h.state.selectedKey).toBe("demo:c"); expect(coherent(h)).toBe(true);
+  h.api.renderInbox(); expect(h.state.selectedKey).toBe("demo:c"); expect(coherent(h)).toBe(true);
+  // The Mini can still show an item that is gone here; the next unchanged poll marks a listed row again.
+  h.api.renderInbox(); h.api.selectKey("demo:gone"); h.api.renderInbox(); expect(coherent(h)).toBe(true);
+});
+
+test("the Mini popup tells its console about input, and opening one item twice opens it twice", () => {
+  const sent: string[] = [], other = { location: { hash: "#/local/inbox" }, dispatchEvent: (e: Event) => { sent.push(e.type); }, focus() {} };
+  const h = harness([]); h.setOpener(other);
+  h.input("click"); expect(sent).toEqual([]);
+  h.go({ area: "mini", params: {} }); h.input("keydown", { key: "Shift" }); h.input("wheel"); expect(sent).toEqual(["acon-input"]);
+  const open = runInNewContext(`${whole("function openInConsole(")}; openInConsole`, { consoleWindow: () => other, hashFor: (_a: string, _p: unknown, q: { id: string }) => `#/local/inbox?id=${q.id}`, Event });
+  open({ key: "slow:target" }); expect([other.location.hash, sent.length]).toEqual(["#/local/inbox?id=slow:target", 1]);
+  open({ key: "slow:target" }); expect(sent.at(-1)).toBe("hashchange");
+  expect(source).toContain('window.addEventListener("acon-input", inputSeen);');
+});
+
+test("losing the tool from the list ends the wait at once", () => {
+  expect(whole("async function loadTools(")).toMatch(/state\.tools = [\s\S]*if \(!linkToolReady\(\)\) awaited = null;/);
+});
+
 test("any input, a focus move or leaving Inbox ends the wait, and a redraw does not start it again", async () => {
   const away = { area: "system", params: {} }, here = { area: "inbox", params: {} };
   const ends: [string, (h: H) => void][] = [
     ...["pointerdown", "wheel", "click"].map((type): [string, (h: H) => void] => [type, (h) => h.input(type)]),
     ["key", (h) => h.input("keydown", { key: "j" })], ["focus on another row", (h) => h.focusRow("fast:early")], ["focus on a button of another row", (h) => h.focusVerb("fast:early")], ["leave and return", (h) => { h.go(away); h.go(here); }],
-    ["tool removed", (h) => { h.setReady(["fast"]); h.api.renderInbox(); h.setReady(["fast", "slow"]); }], ["one minute", (h) => h.later(60001)],
+    ["tool removed", (h) => { h.setReady(["fast"]); h.api.renderInbox(); h.setReady(["fast", "slow"]); }], ["tool not ready at arrival", (h) => h.setReady(["fast"])], ["one minute", (h) => h.later(60000)],
   ];
   for (const [name, end] of ends) {
     const h = await waitingLink(); end(h);
@@ -188,6 +240,7 @@ test("any input, a focus move or leaving Inbox ends the wait, and a redraw does 
     await h.answer("slow", target);
     expect([name, h.state.selectedKey, h.focused(), h.scrolled()]).toEqual([name, kept, focus, scrolled]); expect(coherent(h)).toBe(true);
     // Opening the same link again selects it.
+    h.setReady(["fast", "slow"]);
     h.link("slow:target"); expect([name, h.state.selectedKey]).toEqual([name, "slow:target"]);
   }
 });
