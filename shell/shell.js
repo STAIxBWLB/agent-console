@@ -6,6 +6,9 @@ import { snapshotHeaders } from "./snapshot-headers.js";
 import { ICONS as TABLER } from "./vendor/icons/icons.js";
 const NODE = "local";
 const GROUPS = [["decision", "Needs your decision"], ["review", "To review"], ["result", "Results"], ["candidate", "Candidates"], ["alert", "Alerts"]];
+// Inbox lists items marked for push first, so a notification leads to the top of the page. A result is never pushed.
+const SECTIONS = [["push", "Marked for push"], ...GROUPS];
+const sectionOf = (item) => item.push === true && item.group !== "result" ? "push" : item.group;
 const NEEDS_ME = new Set(["decision", "review", "candidate"]);
 const TOOL_ORDER = ["ahub", "amem", "vmem"];
 const TOKENS = ["bg", "surface", "surface-2", "line", "line-2", "line-control", "scrim", "text", "text-2", "accent", "accent-soft", "accent-text", "on-accent", "ok", "ok-soft", "warn", "warn-soft", "err", "err-soft", "focus"].map((t) => `--acon-${t}`);
@@ -1274,7 +1277,7 @@ async function inboxFetch(t, seq) {
 }
 function sortedItems() {
   const items = visibleItems();
-  return GROUPS.flatMap(([g]) => items.filter((i) => i.group === g).sort((a, b) => Date.parse(a.at) - Date.parse(b.at)));
+  return SECTIONS.flatMap(([g]) => items.filter((i) => sectionOf(i) === g).sort((a, b) => Date.parse(a.at) - Date.parse(b.at)));
 }
 function leadText(items) {
   const n = (g) => items.filter((i) => i.group === g).length;
@@ -1305,8 +1308,8 @@ function renderInbox(force = false) {
     kids.push(h("div", { class: "empty" }, h("strong", { text: state.tools.length ? "No registered tool sends items to the inbox yet." : "No tools are registered yet." }),
       h("span", { text: "Each tool registers itself with its setup command; System lists what was found and why anything was skipped." })));
   }
-  for (const [g, label] of GROUPS) {
-    const group = items.filter((i) => i.group === g);
+  for (const [g, label] of SECTIONS) {
+    const group = items.filter((i) => sectionOf(i) === g);
     if (!group.length) continue;
     kids.push(h("section", { class: "group", "aria-labelledby": `g-${g}` },
       h("h2", { id: `g-${g}` }, h("span", { text: label }), h("span", { class: "badge", text: String(group.length) }),

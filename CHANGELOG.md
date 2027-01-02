@@ -2,6 +2,14 @@
 
 ## [Unreleased]
 
+### Fixed
+
+- The service worker tries to close older notifications for the same item, because iOS stacks notifications that share a tag instead of replacing them. An iPhone check is still to confirm it (#220).
+
+### Changed
+
+- Inbox lists items with `push: true` in a first group, "Marked for push", so a notification leads to the top of the page (#220).
+
 ## [0.4.6] - 2027-01-01
 
 ### Fixed

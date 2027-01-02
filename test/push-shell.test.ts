@@ -40,7 +40,7 @@ test("worker shows only the fixed notification and opens the same-origin inbox",
   const notifications: unknown[] = [];
   const opened: string[] = [];
   const self = { location: { origin: "https://console.example" }, addEventListener: (name: string, fn: (event: any) => void) => handlers.set(name, fn), registration: { showNotification: async (...args: unknown[]) => { notifications.push(args); } }, clients: { matchAll: async () => [], openWindow: async (url: string) => { opened.push(url); } } };
-  runInNewContext(script, { self, URL });
+  runInNewContext(script, { self, URL, crypto });
   let pending: Promise<void> = Promise.resolve();
   const event = (value: unknown) => ({ data: { json: () => value }, waitUntil: (promise: Promise<void>) => { pending = promise; } });
   handlers.get("push")!(event({ title: "private title", link: "/#/local/inbox", tag: "x".repeat(32) })); await pending;
@@ -49,6 +49,64 @@ test("worker shows only the fixed notification and opens the same-origin inbox",
   expect(notifications).toHaveLength(1);
   handlers.get("notificationclick")!({ notification: { close: () => {} }, waitUntil: (promise: Promise<void>) => { pending = promise; } }); await pending;
   expect(opened).toEqual(["https://console.example/#/local/inbox"]);
+});
+
+// #220: iOS keeps every notification; other platforms replace the one with the same tag.
+function workerHarness(replacesByTag: boolean) {
+  const handlers = new Map<string, (event: any) => void>();
+  let list: any[] = [], failList = false;
+  const closed: string[] = [];
+  const self = { location: { origin: "https://console.example" }, addEventListener: (name: string, fn: (event: any) => void) => handlers.set(name, fn), registration: {
+    showNotification: async (_title: string, options: any) => {
+      await new Promise((resolve) => setTimeout(resolve, 1));
+      if (replacesByTag) list = list.filter((shown) => shown.tag !== options.tag);
+      const shown = { ...options, close: () => { closed.push(options.tag); list = list.filter((other) => other !== shown); } };
+      list.push(shown);
+    },
+    getNotifications: async () => { if (failList) throw new Error("unsupported"); return [...list]; },
+  } };
+  runInNewContext(readFileSync(new URL("../shell/push-worker.js", import.meta.url), "utf8"), { self, URL, crypto });
+  return {
+    closed, shown: () => list, seed: (value: any) => { list.push(value); }, breakList: () => { failList = true; },
+    async push(tag: string) {
+      let pending: Promise<void> = Promise.resolve();
+      handlers.get("push")!({ data: { json: () => ({ title: "acon: 1 item needs you", link: "/#/local/inbox", tag }) }, waitUntil: (promise: Promise<void>) => { pending = promise; } });
+      await pending;
+    },
+  };
+}
+const A = "a".repeat(32), B = "b".repeat(32);
+
+test("a repeated push closes only older notifications of the same item where the platform stacks them", async () => {
+  const worker = workerHarness(false);
+  // Shown by an earlier worker version, which recorded no id.
+  worker.seed({ tag: A, data: { link: "/#/local/inbox" }, close() { worker.closed.push("old"); worker.shown().splice(worker.shown().indexOf(this), 1); } });
+  await worker.push(B); await worker.push(A); await worker.push(A);
+  expect(worker.shown().map((shown) => shown.tag)).toEqual([B, A]);
+  expect(worker.closed).toEqual(["old", A]);
+});
+
+test("a platform that replaces by tag sees no close call, and a failing list keeps the new notification", async () => {
+  const worker = workerHarness(true);
+  await worker.push(A); await worker.push(A);
+  expect(worker.closed).toEqual([]);
+  expect(worker.shown()).toHaveLength(1);
+  worker.breakList(); await worker.push(B);
+  expect(worker.shown().map((shown) => shown.tag)).toEqual([A, B]);
+});
+
+test("two pushes for one item that overlap still leave one notification", async () => {
+  const worker = workerHarness(false);
+  await Promise.all([worker.push(A), worker.push(A), worker.push(B)]);
+  expect(worker.shown().map((shown) => shown.tag)).toEqual([A, B]);
+});
+
+test("a new worker version replaces the old one without waiting for the console to close", () => {
+  const handlers = new Map<string, (event: any) => void>();
+  let skipped = 0;
+  runInNewContext(readFileSync(new URL("../shell/push-worker.js", import.meta.url), "utf8"), { self: { addEventListener: (name: string, fn: (event: any) => void) => handlers.set(name, fn), skipWaiting: async () => { skipped++; } } });
+  handlers.get("install")!({});
+  expect(skipped).toBe(1);
 });
 
 test("an older status check cannot overwrite a new device opt-in", async () => {
