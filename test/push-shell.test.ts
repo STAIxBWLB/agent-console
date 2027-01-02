@@ -1,6 +1,7 @@
 import { expect, test } from "bun:test";
 import { readFileSync } from "node:fs";
 import { runInNewContext } from "node:vm";
+import { buildPushPayload } from "../src/push.ts";
 
 const source = readFileSync(new URL("../shell/shell.js", import.meta.url), "utf8");
 const block = source.slice(source.indexOf("const pushState ="), source.indexOf("function renderSystem(force = false)"));
@@ -51,6 +52,19 @@ test("worker shows only the fixed notification and opens the same-origin inbox",
     handlers.get("notificationclick")!({ notification: { tag, close: () => {} }, waitUntil: (promise: Promise<void>) => { pending = promise; } }); await pending;
   }
   expect(opened).toEqual([`https://console.example/#/local/inbox?push=${"x".repeat(32)}`, "https://console.example/#/local/inbox", "https://console.example/#/local/inbox"]);
+});
+
+test("a tap reuses an open console window and keeps the tag built by the server", async () => {
+  const handlers = new Map<string, (event: any) => void>();
+  const calls: string[] = [];
+  const client = (url: string) => ({ url, navigate: async (target: string) => { calls.push(`navigate ${target}`); }, focus: async () => { calls.push(`focus ${url}`); } });
+  const self = { location: { origin: "https://console.example" }, addEventListener: (name: string, fn: (event: any) => void) => handlers.set(name, fn),
+    clients: { matchAll: async () => [client("https://other.example/"), client("https://console.example/#/local/system")], openWindow: async () => { calls.push("open"); } } };
+  runInNewContext(readFileSync(new URL("../shell/push-worker.js", import.meta.url), "utf8"), { self, URL });
+  const { tag } = buildPushPayload("demo", "item-1");
+  let pending: Promise<void> = Promise.resolve();
+  handlers.get("notificationclick")!({ notification: { tag, close: () => { calls.push("close"); } }, waitUntil: (promise: Promise<void>) => { pending = promise; } }); await pending;
+  expect(calls).toEqual(["close", `navigate https://console.example/#/local/inbox?push=${tag}`, "focus https://console.example/#/local/system"]);
 });
 
 // #220: iOS keeps every notification; other platforms replace the one with the same tag.
